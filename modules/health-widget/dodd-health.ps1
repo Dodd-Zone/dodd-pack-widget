@@ -572,15 +572,16 @@ function Build-Model {
   foreach ($x in @($j.Failing)) {
     $path = '/system?job=' + [uri]::EscapeDataString($x.Id)
     if ($x.Kind -eq 'stuck') {
-      $needs += New-Need 'job' (New-Tag 'Stuck' 'bad' $glyph.clock) $x.Name 'over 30m' $path '' 'failing' 'failing'
+      $needs += New-Need 'job' (New-Tag 'Stuck' 'bad' $glyph.clock) $x.Name 'over 30m' $path '' 'failing job' 'failing jobs'
     } else {
-      $detail = if ($x.Streak -gt 1) { "$times$($x.Streak)" } else { '' }
-      $needs += New-Need 'job' (New-Tag 'Failed' 'bad' $glyph.bad) $x.Name $detail $path '' 'failing' 'failing'
+      $detail = if ($x.Streak -gt 1) { "$($x.Streak) failed runs" } else { '' }
+      $needs += New-Need 'job' (New-Tag 'Failed' 'bad' $glyph.bad) $x.Name $detail $path '' 'failing job' 'failing jobs'
     }
   }
   foreach ($q in @($S.Decisions | Where-Object { $_ })) {
     $title = if ($q.Question) { $q.Question } else { $q.Id }
-    $needs += New-Need 'question' (New-Tag 'Question' 'warn' $glyph.ask) $title $q.Id '/' '' 'question' 'questions'
+    # The question gets the row's full width: its id is not shown here, the opened record has it.
+    $needs += New-Need 'question' (New-Tag 'Question' 'warn' $glyph.ask) $title '' '/' '' 'question' 'questions'
   }
   if ($S.Tasks -and $S.Tasks.Overdue -gt 0) {
     $needs += New-Need 'overdue' (New-Tag 'Late' 'warn' $glyph.clock) (Get-Plural $S.Tasks.Overdue 'task overdue' 'tasks overdue') '' '/tasks?view=list&scope=overdue' "$($S.Tasks.Overdue) overdue"
@@ -611,14 +612,15 @@ function Build-Model {
   # The bar: the first row by name, then one short count per other group, in row order.
   if ($needs.Count -eq 0 -and @($S.Partial).Count -gt 0) {
     # Nothing found, but not everything could be read: never "All clear".
-    $m.Pill = [pscustomobject]@{ Tag = (New-Tag 'Partial' 'warn' $glyph.warn); Title = "could not read $(@($S.Partial) -join ', ')"; Rest = @() }
+    $m.Pill = [pscustomobject]@{ Tag = (New-Tag 'Partial' 'warn' $glyph.warn); Title = "could not read $(@($S.Partial) -join ', ')"; Rest = @(); RestItems = @(); Total = ''; Notice = '' }
   } elseif ($needs.Count -eq 0) {
-    $m.Pill = [pscustomobject]@{ Tag = (New-Tag 'All clear' 'ok' $glyph.ok); Title = ''; Rest = @() }
+    $m.Pill = [pscustomobject]@{ Tag = (New-Tag 'All clear' 'ok' $glyph.ok); Title = ''; Rest = @(); RestItems = @(); Total = ''; Notice = '' }
   } else {
     $lead = $needs[0]
     $title = $lead.Title
-    if ($lead.Detail -and $lead.Detail.StartsWith($times)) { $title += " $($lead.Detail)" }
+    if ($lead.Detail -and $lead.Detail.EndsWith('failed runs')) { $title += "$sep$($lead.Detail)" }
     $rest = @()
+    $restItems = @()
     $groups = @()
     foreach ($n in $needs) { if ($groups -notcontains $n.Group) { $groups += $n.Group } }
     foreach ($g in $groups) {
@@ -630,8 +632,13 @@ function Build-Model {
       if ($first.Unit) {
         $rest += $(if ($g -eq $lead.Group) { "+$(Get-Plural $count $first.Unit $first.Units)" } else { Get-Plural $count $first.Unit $first.Units })
       } else { $rest += $first.Short }
+      $restItems += $count
     }
-    $m.Pill = [pscustomobject]@{ Tag = $lead.Tag; Title = $title; Rest = $rest }
+    # The bar leads with the total ("10 need you"), then the most urgent item. A source that
+    # could not be read is always said, whatever leads: otherwise a missing count looks like zero.
+    $total = if ($needs.Count -gt 1) { "$($needs.Count) need you" } else { '' }
+    $notice = if (@($S.Partial).Count -gt 0) { "could not read $(@($S.Partial) -join ', ')" } else { '' }
+    $m.Pill = [pscustomobject]@{ Tag = $lead.Tag; Title = $title; Rest = $rest; RestItems = $restItems; Total = $total; Notice = $notice }
   }
 
   if ($S.Triage.Inbox) { $m.Facts += [pscustomobject]@{ Text = "Inbox $($S.Triage.Inbox)"; Path = (Get-InboxPath) } }
@@ -761,13 +768,13 @@ if ($Probe) {
   $m = Build-Model (Get-Snapshot -ForceSlow)
   $tagText = { param($t) "$($t.Word) [$($t.Tone)]" }
   "status: $(& $tagText $m.Status)"
-  "pill: $(@(@(& $tagText $m.Pill.Tag) + @($m.Pill.Title | Where-Object { $_ }) + @($m.Pill.Rest)) -join ' | ')"
+  "pill: $(@(@($m.Pill.Total | Where-Object { $_ }) + @(& $tagText $m.Pill.Tag) + @($m.Pill.Title | Where-Object { $_ }) + @($m.Pill.Notice | Where-Object { $_ }) + @($m.Pill.Rest)) -join ' | ')"
   foreach ($n in @($m.Needs)) {
     $go = if ($n.Path) { "opens $($n.Path)" } else { 'not clickable' }
     $detail = if ($n.Detail) { " ($($n.Detail))" } else { '' }
     "need $($n.Group): $(& $tagText $n.Tag) $($n.Title)$detail, $go"
   }
-  if ($m.More -gt 0) { "more: $($m.More), opens /" }
+  if ($m.More -gt 0) { "more: Show $(Get-Plural $m.More 'remaining item' 'remaining items'), opens /" }
   foreach ($f in @($m.Facts)) { "fact: $($f.Text), opens $($f.Path)" }
   if (@($m.Partial).Count -gt 0) { "partial: $(@($m.Partial) -join ', ')" }
   foreach ($h in @($m.Hints)) { "hint: $($h.Text)" }
@@ -955,6 +962,25 @@ function Format-Fit {
   return $ellipsis
 }
 
+# $T broken at spaces into lines of at most $Max pixels. Past $MaxLines the last line ends in an
+# ellipsis, so an explanation is cut only when it cannot fit, never at the first line.
+function Format-Wrap {
+  param([string]$T, $F, [single]$Max, [int]$MaxLines = 2)
+  $lines = @()
+  $cur = ''
+  foreach ($word in @("$T" -split '\s+' | Where-Object { $_ })) {
+    $cand = if ($cur) { "$cur $word" } else { $word }
+    if ((Measure-Text $cand $F) -le $Max) { $cur = $cand; continue }
+    if ($cur) { $lines += $cur }
+    $cur = $word
+  }
+  if ($cur) { $lines += $cur }
+  if ($lines.Count -gt $MaxLines) {
+    $lines = @($lines[0..($MaxLines - 2)]) + (Format-Fit ($lines[($MaxLines - 1)..($lines.Count - 1)] -join ' ') $F $Max)
+  }
+  return @($lines | ForEach-Object { Format-Fit $_ $F $Max })
+}
+
 function New-RoundPath {
   param([single]$X, [single]$Y, [single]$W, [single]$H, [single]$R)
   $p = New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -1015,21 +1041,35 @@ function New-Layout {
     $x += (Measure-Text 'Dodd' $fTitle) + 10
     [void]$ops.Add(@{ K = 'vline'; X = $x; Y = $cy - 8; Y2 = $cy + 8 })
     $x += 10
+    if ($Model.Pill.Total) {
+      $tt = "$($Model.Pill.Total) $dot"
+      [void]$ops.Add(@{ K = 'text'; X = $x; Y = (Get-TextTop $fBody $cy); T = $tt; F = $fBody; C = 'text' })
+      $x += (Measure-Text $tt $fBody) + 8
+    }
     $x += (Add-Tag $ops $x $cy $Model.Pill.Tag) + 8
     if ($Model.Pill.Title) {
       $t = Format-Fit $Model.Pill.Title $fBody 190
       [void]$ops.Add(@{ K = 'text'; X = $x; Y = (Get-TextTop $fBody $cy); T = $t; F = $fBody; C = 'text' })
       $x += (Measure-Text $t $fBody) + 8
     }
+    if ($Model.Pill.Notice) {
+      # Always drawn in full, past the width limit if it must: it says a source is missing.
+      $nt = "$dot $($Model.Pill.Notice)"
+      [void]$ops.Add(@{ K = 'text'; X = $x; Y = (Get-TextTop $fMono $cy); T = $nt; F = $fMono; C = 'amber' })
+      $x += (Measure-Text $nt $fMono) + 8
+    }
     $rest = @($Model.Pill.Rest)
+    $restItems = @($Model.Pill.RestItems)
     $limit = 440
     for ($i = 0; $i -lt $rest.Count; $i++) {
       $piece = "$dot $($rest[$i])"
-      $left = $rest.Count - $i - 1
+      $left = 0
+      for ($k = $i + 1; $k -lt $rest.Count; $k++) { $left += [int]$restItems[$k] }
       $pw = Measure-Text $piece $fMono
-      $moreW = if ($left -gt 0) { (Measure-Text "$dot +$left" $fMono) + 8 } else { 0 }
+      $moreW = if ($i -lt $rest.Count - 1) { (Measure-Text "$dot +$left more items" $fMono) + 8 } else { 0 }
       if ($x + $pw + $moreW + 12 -gt $limit) {
-        $piece = "$dot +$($rest.Count - $i) more"
+        $n = $left + [int]$restItems[$i]
+        $piece = "$dot +$(Get-Plural $n 'more item' 'more items')"
         [void]$ops.Add(@{ K = 'text'; X = $x; Y = (Get-TextTop $fMono $cy); T = $piece; F = $fMono; C = 'muted' })
         $x += (Measure-Text $piece $fMono) + 8
         break
@@ -1071,9 +1111,18 @@ function New-Layout {
     $y += 12
     foreach ($hint in @($Model.Hints)) {
       $f = if ($hint.Mono) { $fMono } else { $fBody }
-      $t = Format-Fit $hint.Text $f ($w - 2 * $pad) -Middle:$hint.Mono
-      [void]$ops.Add(@{ K = 'text'; X = $pad; Y = (Get-TextTop $f ($y + 9)); T = $t; F = $f; C = $(if ($hint.Mono) { 'muted' } else { 'text2' }) })
-      $y += 22
+      if ($hint.Mono) {
+        # A path or command: cut in the middle, so both ends stay readable.
+        $lines = @(Format-Fit $hint.Text $f ($w - 2 * $pad) -Middle)
+      } else {
+        # The explanation is the card's only content: let it wrap (up to three lines).
+        $lines = @(Format-Wrap $hint.Text $f ($w - 2 * $pad) 3)
+      }
+      foreach ($line in $lines) {
+        [void]$ops.Add(@{ K = 'text'; X = $pad; Y = (Get-TextTop $f ($y + 9)); T = $line; F = $f; C = $(if ($hint.Mono) { 'muted' } else { 'text2' }) })
+        $y += 20
+      }
+      $y += 2
     }
     $y += 4
   } else {
@@ -1099,29 +1148,36 @@ function New-Layout {
     $tagCol = 0
     foreach ($n in $needs) { $tagCol = [Math]::Max($tagCol, (Get-TagWidth $n.Tag)) }
     foreach ($n in $needs) {
-      $rowH = 36
-      $cy = $y + $rowH / 2
       $clickable = [bool]$n.Path
+      # The tag, the chevron and the detail sit on the first line; the title may take a second
+      # line, so a long question is read whole instead of cut at its alternative.
+      $tx = $pad + $tagCol + 10
+      $end = $right
+      if ($clickable) { $end -= 14 }
+      $dt = ''
+      if ($n.Detail) {
+        $dt = Format-Fit $n.Detail $fMono 110
+        $end -= (Measure-Text $dt $fMono) + 10
+      }
+      $titleLines = @(Format-Wrap $n.Title $fBody ($end - $tx) 2)
+      $rowH = 36 + 18 * ($titleLines.Count - 1)
+      $cy = $y + 18
       if ($clickable) {
         $id = "need$($hits.Count)"
         [void]$ops.Add(@{ K = 'hover'; Id = $id; X = 6; Y = $y + 2; W = $w - 12; H = $rowH - 4 })
         [void]$hits.Add([pscustomobject]@{ Id = $id; Rect = (New-Object System.Drawing.RectangleF(6, ($y + 2), ($w - 12), ($rowH - 4))); Action = 'open'; Path = $n.Path })
+        [void]$ops.Add(@{ K = 'chev'; X = $right - 4; Y = $cy; Id = $id })
       }
       [void](Add-Tag $ops $pad $cy $n.Tag)
-      $tx = $pad + $tagCol + 10
-      $end = $right
-      if ($clickable) {
-        [void]$ops.Add(@{ K = 'chev'; X = $right - 4; Y = $cy; Id = $id })
-        $end -= 14
-      }
-      if ($n.Detail) {
-        $dt = Format-Fit $n.Detail $fMono 90
+      if ($dt) {
         $dw = Measure-Text $dt $fMono
-        [void]$ops.Add(@{ K = 'text'; X = $end - $dw; Y = (Get-TextTop $fMono $cy); T = $dt; F = $fMono; C = 'muted' })
-        $end -= $dw + 10
+        [void]$ops.Add(@{ K = 'text'; X = $(if ($clickable) { $right - 14 } else { $right }) - $dw; Y = (Get-TextTop $fMono $cy); T = $dt; F = $fMono; C = 'muted' })
       }
-      $tt = Format-Fit $n.Title $fBody ($end - $tx)
-      [void]$ops.Add(@{ K = 'text'; X = $tx; Y = (Get-TextTop $fBody $cy); T = $tt; F = $fBody; C = 'text' })
+      $ly = $cy
+      foreach ($line in $titleLines) {
+        [void]$ops.Add(@{ K = 'text'; X = $tx; Y = (Get-TextTop $fBody $ly); T = $line; F = $fBody; C = 'text' })
+        $ly += 18
+      }
       $y += $rowH
     }
   } elseif ($up -and @($Model.Partial).Count -eq 0) {
@@ -1130,17 +1186,22 @@ function New-Layout {
     $y += 34
   }
   if ($Model.More -gt 0) {
-    $mt = "+$($Model.More) more in Today"
+    # Says what it counts and where it goes: the rows left out, in Today.
+    $mt = "Show $(Get-Plural $Model.More 'remaining item' 'remaining items') in Today"
     $mw = Measure-Text $mt $fMono
     [void]$ops.Add(@{ K = 'link'; X = $pad; Y = (Get-TextTop $fMono ($y + 12)); T = $mt; F = $fMono; Id = 'more'; ChevX = $pad + $mw + 8; ChevY = $y + 12 })
     [void]$hits.Add([pscustomobject]@{ Id = 'more'; Rect = (New-Object System.Drawing.RectangleF(($pad - 4), $y, ($mw + 20), 24)); Action = 'open'; Path = '/' })
     $y += 26
   }
   if (@($Model.Partial).Count -gt 0) {
-    $pt = Format-Fit "Could not read: $(@($Model.Partial) -join ', ')" $fMono ($w - 2 * $pad - 18)
+    $pl = @(Format-Wrap "Could not read: $(@($Model.Partial) -join ', ')" $fMono ($w - 2 * $pad - 18) 2)
     [void]$ops.Add(@{ K = 'text'; X = $pad; Y = (Get-TextTop $fSym ($y + 12)); T = $glyph.warn; F = $fSym; C = 'amber' })
-    [void]$ops.Add(@{ K = 'text'; X = $pad + 18; Y = (Get-TextTop $fMono ($y + 12)); T = $pt; F = $fMono; C = 'amber' })
-    $y += 26
+    $ly = $y + 12
+    foreach ($line in $pl) {
+      [void]$ops.Add(@{ K = 'text'; X = $pad + 18; Y = (Get-TextTop $fMono $ly); T = $line; F = $fMono; C = 'amber' })
+      $ly += 16
+    }
+    $y += 14 + 12 * $pl.Count
   }
 
   # Facts: small mono counts, each a link.
@@ -1360,6 +1421,7 @@ function Render-Bitmap {
 # -Render <folder>: the bar and the card of one snapshot as PNG files at their pixel size for
 # -RenderScale (1 = 96 dpi, 1.25 = a 125% display), then exit.
 if ($Render) {
+  [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
   $null = New-Item -ItemType Directory -Force -Path $Render
   $s = if ($RenderState -eq 'checking') { [pscustomobject]@{ Dashboard = 'checking'; Banners = @(); At = $null } } else { Get-Snapshot -ForceSlow }
   $model = Build-Model $s
@@ -1373,6 +1435,8 @@ if ($Render) {
     $bmp = Render-Bitmap $shot.Layout -Framed
     $bmp.Save((Join-Path $Render $shot.Name), [System.Drawing.Imaging.ImageFormat]::Png)
     "rendered $($shot.Name) $($bmp.Width)x$($bmp.Height) at scale $uiScale"
+    # What the picture says, line by line, so the self-test can read it.
+    foreach ($op in @($shot.Layout.Ops | Where-Object { $_.K -eq 'text' -or $_.K -eq 'link' })) { "text $($shot.Name): $($op.T)" }
     $bmp.Dispose()
   }
   exit 0

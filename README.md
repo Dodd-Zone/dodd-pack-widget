@@ -12,20 +12,19 @@ It is DPI-aware: at 125% or 150% display scaling it draws at that scale, sharp, 
 being stretched by Windows. It follows the system scale (the primary display's at sign-in); on a
 second display with another scale Windows still stretches it.
 
-At rest it is a slim bar that names the most urgent item and counts the rest, for example
-`Dodd | [Failed] Lessons Intake ×2 · 23 overdue · 1 today · 30 to review`, or
-`[All clear]` when nothing waits. With the pointer on it, the bar opens into a card:
+At rest it is a slim bar. It leads with the total, then names the most urgent item and counts the rest, for example
+`Dodd | 55 need you · [Failed] Lessons Intake · 2 failed runs · 23 overdue · 1 today · 30 to review`, or
+`[All clear]` when nothing waits. When the counts do not fit it ends with `+N more items`: the number of card rows left out. With the pointer on it, the bar opens into a card:
 
 | Part | What it shows | A click opens |
 | --- | --- | --- |
 | Header | the dashboard's state (Up, Down, Updating, Other workspace, Unconfirmed, Checking), its address and when it was read | |
-| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. More rows are counted. | the job (`/system?job=<id>`), Dodd status, Today, the overdue or due-today task list, Review |
+| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. More rows are counted: the card ends with `Show N remaining items in Today`. A question takes the row's full width, up to two lines; its id is on the opened record. | the job (`/system?job=<id>`), Dodd status, Today, the overdue or due-today task list, Review |
 | Facts | inbox notes, unread job reports, muted jobs | the inbox, the reading list, System |
 | Quick capture | a field that adds one note to the inbox; it keeps line breaks (Ctrl+Enter saves, Esc cancels). Only a widget bound to a workspace offers it. | |
 | Open dashboard | | Today |
 
-A source the widget could not read is named ("Could not read: tasks"), never shown as zero,
-and the bar then says "Partial", not "All clear". With the dashboard down the card says
+A source the widget could not read is named ("Could not read: tasks"), never shown as zero. The bar says so whenever one failed, even when something else leads (`· could not read tasks`), and says "Partial", not "All clear", when nothing else waits. With the dashboard down, or serving another workspace, the card wraps its explanation instead of cutting it to one line. With the dashboard down the card says
 where it was expected and, when the workspace has a `start.bat`, offers to copy the
 command that starts it; "Check again" reads at once.
 
