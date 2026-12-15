@@ -489,10 +489,12 @@ function Get-InboxPath {
 function New-Tag { param([string]$Word, [string]$Tone, [string]$Glyph) [pscustomobject]@{ Word = $Word; Tone = $Tone; Glyph = $Glyph } }
 
 # One "Needs you" row. Group and Unit build the bar's short counts: a group with a Unit is
-# counted ("2 failed", "3 questions"), one without shows its Short text.
+# counted ("2 failed", "3 questions"), one without shows its Short text. Weight is how many of
+# the things the bar counts the row stands for (23 overdue tasks, 3 lessons, 1 failed job): the
+# bar's total is their sum, so it is never smaller than a count beside it.
 function New-Need {
-  param([string]$Group, $Tag, [string]$Title, [string]$Detail, [string]$Path, [string]$Short = '', [string]$Unit = '', [string]$Units = '')
-  [pscustomobject]@{ Group = $Group; Tag = $Tag; Title = $Title; Detail = $Detail; Path = $Path; Short = $Short; Unit = $Unit; Units = $Units }
+  param([string]$Group, $Tag, [string]$Title, [string]$Detail, [string]$Path, [string]$Short = '', [string]$Unit = '', [string]$Units = '', [int]$Weight = 1)
+  [pscustomobject]@{ Group = $Group; Tag = $Tag; Title = $Title; Detail = $Detail; Path = $Path; Short = $Short; Unit = $Unit; Units = $Units; Weight = $Weight }
 }
 
 function Get-Plural { param([int]$N, [string]$One, [string]$Many) if ($N -eq 1) { "$N $One" } else { "$N $Many" } }
@@ -584,7 +586,7 @@ function Build-Model {
     $needs += New-Need 'question' (New-Tag 'Question' 'warn' $glyph.ask) $title '' '/' '' 'question' 'questions'
   }
   if ($S.Tasks -and $S.Tasks.Overdue -gt 0) {
-    $needs += New-Need 'overdue' (New-Tag 'Late' 'warn' $glyph.clock) (Get-Plural $S.Tasks.Overdue 'task overdue' 'tasks overdue') '' '/tasks?view=list&scope=overdue' "$($S.Tasks.Overdue) overdue"
+    $needs += New-Need 'overdue' (New-Tag 'Late' 'warn' $glyph.clock) (Get-Plural $S.Tasks.Overdue 'task overdue' 'tasks overdue') '' '/tasks?view=list&scope=overdue' "$($S.Tasks.Overdue) overdue" '' '' $S.Tasks.Overdue
   }
   foreach ($b in @($S.Banners | Where-Object { $_.Tone -ne 'bad' })) {
     $needs += New-Need $b.Kind (New-Tag 'Paused' 'warn' $glyph.pause) $b.Text '' '/system' $b.Short
@@ -601,10 +603,10 @@ function Build-Model {
     $needs += New-Need 'release' (New-Tag 'Release' 'info' $glyph.up) "$($r.Label) $($r.To)" ($parts -join $sep) '/status' '' 'release' 'releases'
   }
   if ($S.Tasks -and $S.Tasks.DueToday -gt 0) {
-    $needs += New-Need 'today' (New-Tag 'Today' 'warn' $glyph.clock) (Get-Plural $S.Tasks.DueToday 'task due today' 'tasks due today') '' '/tasks?view=list&scope=due-today' "$($S.Tasks.DueToday) today"
+    $needs += New-Need 'today' (New-Tag 'Today' 'warn' $glyph.clock) (Get-Plural $S.Tasks.DueToday 'task due today' 'tasks due today') '' '/tasks?view=list&scope=due-today' "$($S.Tasks.DueToday) today" '' '' $S.Tasks.DueToday
   }
   if ($S.Triage.Lessons) {
-    $needs += New-Need 'review' (New-Tag 'Review' 'warn' $glyph.ring) (Get-Plural $S.Triage.Lessons 'lesson to review' 'lessons to review') '' '/review' "$($S.Triage.Lessons) to review"
+    $needs += New-Need 'review' (New-Tag 'Review' 'warn' $glyph.ring) (Get-Plural $S.Triage.Lessons 'lesson to review' 'lessons to review') '' '/review' "$($S.Triage.Lessons) to review" '' '' $S.Triage.Lessons
   }
   $m.Needs = @($needs | Select-Object -First $maxRows)
   $m.More = [Math]::Max(0, $needs.Count - $maxRows)
@@ -618,15 +620,17 @@ function Build-Model {
   } else {
     $lead = $needs[0]
     $title = $lead.Title
-    if ($lead.Detail -and $lead.Detail.EndsWith('failed runs')) { $title += "$sep$($lead.Detail)" }
+    # The failed-run count is drawn after the name and never cut: the name is shortened first.
+    $suffix = if ($lead.Detail -and $lead.Detail.EndsWith('failed runs')) { $lead.Detail } else { '' }
+    if ($suffix) { $title += "$sep$suffix" }
     $rest = @()
     $restItems = @()
     $groups = @()
     foreach ($n in $needs) { if ($groups -notcontains $n.Group) { $groups += $n.Group } }
     foreach ($g in $groups) {
       $inGroup = @($needs | Where-Object { $_.Group -eq $g })
-      $count = $inGroup.Count
-      if ($g -eq $lead.Group) { $count-- }
+      $count = [int](($inGroup | Measure-Object -Property Weight -Sum).Sum)
+      if ($g -eq $lead.Group) { $count -= $lead.Weight }
       if ($count -le 0) { continue }
       $first = $inGroup[0]
       if ($first.Unit) {
@@ -634,11 +638,14 @@ function Build-Model {
       } else { $rest += $first.Short }
       $restItems += $count
     }
-    # The bar leads with the total ("10 need you"), then the most urgent item. A source that
-    # could not be read is always said, whatever leads: otherwise a missing count looks like zero.
-    $total = if ($needs.Count -gt 1) { "$($needs.Count) need you" } else { '' }
+    # The bar leads with the total, then the most urgent item. The total is the sum of the things
+    # the bar counts (a failed job, 23 overdue tasks, 3 lessons...), so it is never smaller than
+    # a count beside it; the card's own count is of rows. A source that could not be read is
+    # always said, whatever leads: otherwise a missing count looks like zero.
+    $sum = [int](($needs | Measure-Object -Property Weight -Sum).Sum)
+    $total = if ($sum -gt $lead.Weight) { "$sum need you" } else { '' }
     $notice = if (@($S.Partial).Count -gt 0) { "could not read $(@($S.Partial) -join ', ')" } else { '' }
-    $m.Pill = [pscustomobject]@{ Tag = $lead.Tag; Title = $title; Rest = $rest; RestItems = $restItems; Total = $total; Notice = $notice }
+    $m.Pill = [pscustomobject]@{ Tag = $lead.Tag; Title = $title; Rest = $rest; RestItems = $restItems; Total = $total; Notice = $notice; Name = $lead.Title; Suffix = $suffix }
   }
 
   if ($S.Triage.Inbox) { $m.Facts += [pscustomobject]@{ Text = "Inbox $($S.Triage.Inbox)"; Path = (Get-InboxPath) } }
@@ -1048,7 +1055,12 @@ function New-Layout {
     }
     $x += (Add-Tag $ops $x $cy $Model.Pill.Tag) + 8
     if ($Model.Pill.Title) {
-      $t = Format-Fit $Model.Pill.Title $fBody 190
+      if ($Model.Pill.Suffix) {
+        $tail = "$sep$($Model.Pill.Suffix)"
+        $t = (Format-Fit $Model.Pill.Name $fBody ([Math]::Max(40, 190 - (Measure-Text $tail $fBody)))) + $tail
+      } else {
+        $t = Format-Fit $Model.Pill.Title $fBody 190
+      }
       [void]$ops.Add(@{ K = 'text'; X = $x; Y = (Get-TextTop $fBody $cy); T = $t; F = $fBody; C = 'text' })
       $x += (Measure-Text $t $fBody) + 8
     }

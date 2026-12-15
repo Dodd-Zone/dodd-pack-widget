@@ -97,7 +97,7 @@ try {
   let out = await probe(['-ApiUrl', api]);
   // The bar names the failing job; every row opens the page for it.
   assert.match(out, /status: Up \[ok\]/);
-  assert.match(out, /pill: 6 need you \| Failed \[bad\] \| CI Sync \u00b7 3 failed runs \| 2 questions \| 1 overdue \| 1 today \| 3 to review\r?\n/);
+  assert.match(out, /pill: 8 need you \| Failed \[bad\] \| CI Sync \u00b7 3 failed runs \| 2 questions \| 1 overdue \| 1 today \| 3 to review\r?\n/);
   assert.match(out, /need job: Failed \[bad\] CI Sync \(3 failed runs\), opens \/system\?job=ci-sync\r?\n/);
   assert.doesNotMatch(out, /Off Job|Other Scheduler Job/);
   assert.match(out, /need question: Question \[warn\] Ship the widget redesign\?, opens \/\r?\n/);
@@ -119,7 +119,7 @@ try {
   fs.writeFileSync(settings, JSON.stringify({ muted: ['ci-sync'] }));
   out = await probe(['-ApiUrl', api, '-SettingsFile', settings]);
   assert.doesNotMatch(out, /need job/);
-  assert.match(out, /pill: 5 need you \| Question \[warn\] \| Ship the widget redesign\? \| \+1 question/);
+  assert.match(out, /pill: 7 need you \| Question \[warn\] \| Ship the widget redesign\? \| \+1 question/);
   assert.match(out, /fact: Muted 1, opens \/system/);
   console.log('widget selftest: muted job ok');
 
@@ -484,6 +484,17 @@ try {
   out = await probe(['-ApiUrl', api]);
   assert.match(out, /pill: 8 need you \| Failed \[bad\] \| Job 0 \u00b7 8 failed runs \| could not read tasks \| \+7 failing jobs\r?\n/);
   assert.match(out, /partial: tasks\r?\n/);
+  // The total is the sum of the things the bar counts, so it is never smaller than a count beside it.
+  answers['/api/jobs'] = [job('j0', 'Job 0', st({ consecutiveFailures: 2, lastRun: { status: 'failed' } }))];
+  answers['/api/decisions'] = { decisions: [{ id: 'Q-1', question: 'First?' }, { id: 'Q-2', question: 'Second?' }] };
+  answers['/api/lessons'] = { pending: [{ id: 'l1' }, { id: 'l2' }, { id: 'l3' }] };
+  answers['/api/tasks?open=1'] = { tasks: Array.from({ length: 23 }, (_, i) => ({ id: 'T' + i, due: ymd(yesterday) })) };
+  out = await probe(['-ApiUrl', api]);
+  assert.match(out, /pill: 29 need you \| Failed \[bad\] \| Job 0 \u00b7 2 failed runs \| 2 questions \| 23 overdue \| 3 to review\r?\n/, 'one job, 2 questions, 23 tasks and 3 lessons are 29');
+  for (const line of out.match(/^pill: .*$/m)[0].split(' | ')) {
+    const n = Number(line.match(/^(\d+) (?:questions?|overdue|today|to review)/)?.[1] ?? 0);
+    assert.ok(n <= 29, 'no count beside the total is larger than it');
+  }
   Object.assign(answers, saved);
   console.log('widget selftest: partial reads, all clear and overflow ok');
 
@@ -698,11 +709,16 @@ $form.Close()
   answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
   shot = await renderAt(api);
   const bar = textOf(shot.out, 'pill.png');
-  assert.ok(bar.includes('10 need you \u00b7'), `the bar leads with the total: ${bar}`);
+  assert.ok(bar.includes('12 need you \u00b7'), `the bar leads with the total: ${bar}`);
   assert.ok(bar.some((t) => /could not read tasks/.test(t)), `the bar says a source failed: ${bar}`);
   assert.ok(bar.includes('Job 0 \u00b7 8 failed runs'), `failed runs are spelled out: ${bar}`);
   assert.ok(bar.some((t) => /\+\d+ more items?$/.test(t)), `the bar's overflow says what it counts: ${bar}`);
   assert.ok(!bar.some((t) => /\u00d78|\+\d+ more$/.test(t)), 'no bare count');
+  // A long job name is shortened before its failed-run count is: the count stays whole.
+  answers['/api/jobs'] = [job('long', 'A scheduled job whose name is far too long for the bar', st({ consecutiveFailures: 3, lastRun: { status: 'failed' } }))];
+  const longBar = textOf((await renderAt(api)).out, 'pill.png');
+  assert.ok(longBar.some((t) => t.endsWith('\u00b7 3 failed runs') && t.includes('\u2026')), `the name is cut, the count is not: ${longBar}`);
+  answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
   const card = textOf(shot.out, 'card.png');
   assert.ok(card.includes('Show 4 remaining items in Today'), `the overflow link says what it counts: ${card}`);
   assert.ok(card.some((t) => /Could not read: tasks/.test(t)), 'the card names the failed source');
