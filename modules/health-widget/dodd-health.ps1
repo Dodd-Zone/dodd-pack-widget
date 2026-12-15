@@ -13,6 +13,7 @@ param(
   [string]$RenderState = '',
   [string]$Capture = '',
   [string]$CheckPaste = '',
+  [switch]$CheckHold,
   [double]$RenderScale = 0
 )
 
@@ -43,7 +44,8 @@ param(
 # the first answer). -Capture <text> captures one note the way the card does and exits. -Bind
 # does the same for the instance identity: it prints the workspace and dashboard address
 # this widget binds to and stops this workspace's widgets bound to another address, then
-# exits (see "One widget per workspace and address" below).
+# exits (see "One widget per workspace and address" below). -CheckHold prints what an open
+# capture does to the card (holds it open, ends, or keeps the typed text), for the self-test.
 #
 # Jobs: enabled jobs run by the scheduler (managedBy jobs); failing = last run failed or
 # running over 30 minutes; late jobs are counted apart; muted jobs are left out.
@@ -714,6 +716,41 @@ function Get-CaptureKeyAction {
   if ($KeyCode -eq 'Return' -or $KeyCode -eq 'Enter') { if ($Control) { return 'submit' } }
   if ($KeyCode -eq 'Escape') { return 'cancel' }
   return $null
+}
+
+# What an open capture does to the card while the pointer is away. A send in flight holds the
+# card open; so does the text box having keyboard focus (TextBox.Focused: the system clears it
+# when the window stops being the active one, whether the user clicked elsewhere or switched
+# windows). The mode alone never holds it: an error, or an edit nobody is typing in, would pin
+# the card open for good.
+function Get-CaptureHold {
+  param([string]$Mode, [bool]$BoxFocused)
+  if ($Mode -eq 'saving') { return $true }
+  if ($Mode -eq 'edit' -or $Mode -eq 'error') { return $BoxFocused }
+  return $false
+}
+
+# What happens to a capture the card has closed on, with the box not focused: 'end' (nothing
+# typed: the capture is over, as Esc does) or 'keep' (typed text that was not sent stays, with
+# its error if there was one, and shows again when the card next opens), or 'none'.
+function Get-CaptureRelease {
+  param([string]$Mode, [bool]$HasText)
+  if ($Mode -ne 'edit' -and $Mode -ne 'error') { return 'none' }
+  if ($HasText) { return 'keep' }
+  return 'end'
+}
+
+# -CheckHold: the two rules above for every mode, as text. For the self-test.
+if ($CheckHold) {
+  foreach ($mode in 'edit', 'saving', 'error', 'done') {
+    foreach ($focused in $true, $false) {
+      "hold $mode focused=$focused -> $(Get-CaptureHold $mode $focused)"
+    }
+    foreach ($text in $true, $false) {
+      "release $mode text=$text -> $(Get-CaptureRelease $mode $text)"
+    }
+  }
+  exit 0
 }
 
 if ($Probe) {
@@ -1411,7 +1448,10 @@ $script:hoverId = $null
 $script:drag = $null
 $script:outsideSince = $null
 $script:last = $null
-$script:capture = $null     # Quick capture: Mode edit, saving, error or done; Message; Until
+# Quick capture: Mode edit, saving, error or done; Message; Until. Not named "capture": a script
+# variable is case-insensitive, so $script:capture was the -Capture parameter, a [string]; the state
+# object turned into text ("@{Mode=edit; ...}"), its Mode was always empty and the card never closed.
+$script:quickCapture = $null
 $script:flash = $null       # a button showing its result for a moment (Copied)
 $posFile = Join-Path $StateDir 'position.json'
 
@@ -1468,7 +1508,7 @@ function Apply-Frame {
 # The text box sits on the painted field only while the card is fully open in capture mode.
 function Place-Field {
   $f = if ($script:lc) { $script:lc.Field } else { $null }
-  $show = ($f -and $script:animT -ge 0.99 -and $script:capture -and ($script:capture.Mode -eq 'edit' -or $script:capture.Mode -eq 'error'))
+  $show = ($f -and $script:animT -ge 0.99 -and $script:quickCapture -and ($script:quickCapture.Mode -eq 'edit' -or $script:quickCapture.Mode -eq 'error'))
   if ($show) {
     $tb.SetBounds((ToDevice ($f.X + 10)), (ToDevice ($f.Y + 7)), (ToDevice ($f.Width - 20)), (ToDevice ($f.Height - 14)))
     if (-not $tb.Visible) { $tb.Visible = $true; [void]$tb.Focus() }
@@ -1483,7 +1523,7 @@ function Apply-Layout {
   $flash = if ($script:flash -and (Get-Date) -lt $script:flash.Until) { $script:flash.Id } else { '' }
   $common = [Math]::Max((New-Layout $script:model $false).Natural, (New-Layout $script:model $true).Natural)
   $script:lp = New-Layout $script:model $false $common
-  $script:lc = New-Layout $script:model $true $common $script:capture $flash
+  $script:lc = New-Layout $script:model $true $common $script:quickCapture $flash
   if ($script:bp) { $script:bp.Dispose() }
   if ($script:bc) { $script:bc.Dispose() }
   $script:bp = Render-Bitmap $script:lp
@@ -1518,7 +1558,7 @@ function Set-MutedFailing {
 function Start-Capture {
   # Text typed earlier and not sent (closed by a click elsewhere, or kept through a tick that
   # found the dashboard down) is still in the box.
-  $script:capture = [pscustomobject]@{ Mode = 'edit'; Message = ''; Preview = ''; Until = $null }
+  $script:quickCapture = [pscustomobject]@{ Mode = 'edit'; Message = ''; Preview = ''; Until = $null }
   Apply-Layout
   try { $form.Activate() } catch { }
   [void]$tb.Focus()
@@ -1526,18 +1566,26 @@ function Start-Capture {
 }
 
 function Stop-Capture {
-  $script:capture = $null
+  $script:quickCapture = $null
   $script:captureJob = $null
   $tb.Text = ''
   Apply-Layout
 }
 
+# The box lost keyboard focus (another window was clicked or switched to), or the card closed
+# without it: an empty capture ends; typed text stays in the box, still in capture mode, so the
+# field shows it again when the card next opens. A send in flight is left alone.
+function Release-Capture {
+  if (-not $script:quickCapture) { return }
+  if ((Get-CaptureRelease $script:quickCapture.Mode ([bool]$tb.Text.Trim())) -eq 'end') { Stop-Capture }
+}
+
 # Starts the send; the UI timer moves it on (Step-Capture), so the window never waits for it.
 function Submit-Capture {
-  if (-not $script:capture -or $script:capture.Mode -eq 'saving') { return }
+  if (-not $script:quickCapture -or $script:quickCapture.Mode -eq 'saving') { return }
   $text = $tb.Text.Trim()
   if (-not $text) { [void]$tb.Focus(); return }
-  $script:capture = [pscustomobject]@{ Mode = 'saving'; Message = ''; Preview = $text; Until = $null }
+  $script:quickCapture = [pscustomobject]@{ Mode = 'saving'; Message = ''; Preview = $text; Until = $null }
   $script:captureJob = Start-CaptureSend $text
   Apply-Layout
 }
@@ -1546,18 +1594,18 @@ function Step-Capture {
   $job = $script:captureJob
   if (-not $job -or -not (Step-CaptureSend $job)) { return }
   $script:captureJob = $null
-  if (-not $script:capture) { return }   # cancelled while it was sending
+  if (-not $script:quickCapture) { return }   # cancelled while it was sending
   $r = $job.Result
   if ($r.Ok) {
     $tb.Text = ''
-    $script:capture = [pscustomobject]@{ Mode = 'done'; Message = $r.Id; Preview = ''; Until = (Get-Date).AddSeconds(3) }
+    $script:quickCapture = [pscustomobject]@{ Mode = 'done'; Message = $r.Id; Preview = ''; Until = (Get-Date).AddSeconds(3) }
     $script:slowAt = [DateTime]::MinValue   # the inbox count, at the next tick
     Write-WidgetLog "captured $($r.Id)"
   } else {
-    $script:capture = [pscustomobject]@{ Mode = 'error'; Message = $r.Error; Preview = ''; Until = $null }
+    $script:quickCapture = [pscustomobject]@{ Mode = 'error'; Message = $r.Error; Preview = ''; Until = $null }
   }
   Apply-Layout
-  if ($script:capture.Mode -eq 'error') { [void]$tb.Focus() }
+  if ($script:quickCapture.Mode -eq 'error') { [void]$tb.Focus() }
 }
 
 function Invoke-Hit {
@@ -1707,12 +1755,10 @@ $tb.Add_KeyDown({
     'cancel' { $e.SuppressKeyPress = $true; Stop-Capture }
   }
 })
-# Clicking elsewhere closes the field; typed text stays in the box for the next Quick capture.
+# Clicking elsewhere (or switching windows) takes the keyboard focus from the box, which ends the
+# hold on the card; an empty capture ends now, typed text stays for the next time the card opens.
 $form.Add_Deactivate({
-  if ($script:capture -and ($script:capture.Mode -eq 'edit' -or $script:capture.Mode -eq 'error')) {
-    # Close the field; typed text stays in the box for the next Quick capture.
-    if ($tb.Text.Trim()) { $script:capture = $null; Apply-Layout } else { Stop-Capture }
-  }
+  try { Release-Capture } catch { Write-WidgetLog "deactivate error: $($_.Exception.Message)" }
 })
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -1727,7 +1773,8 @@ $exit.Add_Click({ $form.Close() })
 $form.ContextMenuStrip = $menu
 
 # Data every -EverySeconds. A faster tick opens the card while the pointer is on the
-# window (or capture is open), and closes it one second after the pointer leaves.
+# window, and closes it one second after the pointer leaves. A capture holds it open only
+# while the text box has keyboard focus or a send is in flight (Get-CaptureHold).
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = [Math]::Max(5, $EverySeconds) * 1000
 $timer.Add_Tick({
@@ -1748,15 +1795,16 @@ $uiTimer.Add_Tick({
     $script:lastTick = $now
 
     if ($script:captureJob) { Step-Capture }
-    if ($script:capture -and $script:capture.Mode -eq 'done' -and $now -gt $script:capture.Until) {
-      $script:capture = $null
+    if ($script:quickCapture -and $script:quickCapture.Mode -eq 'done' -and $now -gt $script:quickCapture.Until) {
+      $script:quickCapture = $null
       Apply-Layout
     }
     if ($script:flash -and $now -gt $script:flash.Until) {
       $script:flash = $null
       Apply-Layout
     }
-    $hold = [bool]($script:capture -and $script:capture.Mode -ne 'done')
+    # Only a send in flight or a focused box holds the card open (see Get-CaptureHold).
+    $hold = [bool]($script:quickCapture -and (Get-CaptureHold $script:quickCapture.Mode $tb.Focused))
     $inside = $form.Bounds.Contains([System.Windows.Forms.Cursor]::Position)
     if ($inside -or $script:drag -or $hold) {
       $script:outsideSince = $null
@@ -1779,6 +1827,9 @@ $uiTimer.Add_Tick({
       else { $script:animT = [Math]::Max($target, $script:animT - $step) }
       Apply-Frame
     }
+    # The card has closed with capture still open and no focus in the box (the window never took
+    # focus, or lost it before the send ended): end it if empty, keep the typed text if not.
+    if ($script:quickCapture -and -not $script:expanded -and $script:animT -le 0 -and -not $tb.Focused) { Release-Capture }
   } catch {
     Write-WidgetLog "uiTimer tick error: $($_.Exception.Message)"
   }

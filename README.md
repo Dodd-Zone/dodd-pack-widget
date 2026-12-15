@@ -38,7 +38,7 @@ It reads GET requests to the local dashboard (`http://127.0.0.1:38472` by defaul
 few files under the workspace's `.dodd` folder. Its one write is Quick capture, the
 dashboard's own `POST /api/inbox`, sent only after the dashboard confirms it serves this
 workspace; a widget started without a workspace has no Quick capture. The send runs in the
-background, and text typed but not sent stays in the field. It never starts a job, answers a decision or begins an update. Drag it anywhere;
+background, and text typed but not sent stays in the field. While the field has keyboard focus, or a send is in flight, the card stays open when the pointer leaves; once you click elsewhere or switch windows, it closes a second after the pointer is away, an empty capture ends, and typed text is shown again the next time the card opens. It never starts a job, answers a decision or begins an update. Drag it anywhere;
 it remembers its spot. Right-click offers Refresh, muting the failing jobs shown, and Exit.
 
 ## Support
@@ -121,7 +121,7 @@ When the dashboard does not answer `/api/workspace-config` (an error, a timeout,
 
 ## Development
 
-`node modules/health-widget/selftest.mjs` drives the widget's `-Probe`, `-Capture` and `-Render`
+`node modules/health-widget/selftest.mjs` drives the widget's `-Probe`, `-Capture`, `-CheckHold` and `-Render`
 modes against a stub dashboard on a free port. `dodd-health.ps1 -Render <folder>` draws the bar and the
 card of one snapshot to PNG files at their real pixel size, without a window; `-RenderScale 1.25`
 draws them as a 125% display shows them. It needs Windows and PowerShell 5.1 and skips
