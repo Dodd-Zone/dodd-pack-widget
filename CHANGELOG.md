@@ -2,6 +2,16 @@
 
 Health Widget pack (`Dodd-Zone/dodd-pack-widget`).
 
+## 0.4.1 (2026-12-15)
+
+- **Fixed:** Quick capture left the card open and never closed it. The capture state shared its name with the `-Capture` parameter (PowerShell names ignore case), so it was turned into text and the card was always held open. The card now stays open only while you are typing in the capture box or a note is being sent; an empty capture ends when the card closes, and typed text stays and shows again when the card next opens.
+- **Changed:** CI scans every change for leaks with the core's scanner (generic rules plus the org denylist secret).
+
+### Upgrade notes
+
+- **After:** refresh the widget entry in `dodd.packs.lock.json` to version 0.4.1 (`dodd packs lock --preview`, then `--write`), and restart the dashboard so the widget restarts on the new version.
+- **Verify:** open Quick capture, move the pointer away without typing: the card closes about a second later.
+
 ## 0.4.0 (2026-12-15)
 
 First public release, from the Dodd-Zone organization.
