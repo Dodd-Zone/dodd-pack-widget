@@ -719,14 +719,15 @@ function Get-CaptureKeyAction {
 }
 
 # What an open capture does to the card while the pointer is away. A send in flight holds the
-# card open; so does the text box having keyboard focus (TextBox.Focused: the system clears it
-# when the window stops being the active one, whether the user clicked elsewhere or switched
-# windows). The mode alone never holds it: an error, or an edit nobody is typing in, would pin
-# the card open for good.
+# card open; so does the text box while it has keyboard focus and holds typed text (TextBox.Focused:
+# the system clears it when the window stops being the active one, whether the user clicked
+# elsewhere or switched windows). An empty box never holds it, focused or not: Quick capture opened
+# and left untouched closes with the pointer like the rest of the card. The mode alone never holds
+# it either: an error, or an edit nobody is typing in, would pin the card open for good.
 function Get-CaptureHold {
-  param([string]$Mode, [bool]$BoxFocused)
+  param([string]$Mode, [bool]$BoxFocused, [bool]$HasText)
   if ($Mode -eq 'saving') { return $true }
-  if ($Mode -eq 'edit' -or $Mode -eq 'error') { return $BoxFocused }
+  if ($Mode -eq 'edit' -or $Mode -eq 'error') { return ($BoxFocused -and $HasText) }
   return $false
 }
 
@@ -744,7 +745,9 @@ function Get-CaptureRelease {
 if ($CheckHold) {
   foreach ($mode in 'edit', 'saving', 'error', 'done') {
     foreach ($focused in $true, $false) {
-      "hold $mode focused=$focused -> $(Get-CaptureHold $mode $focused)"
+      foreach ($text in $true, $false) {
+        "hold $mode focused=$focused text=$text -> $(Get-CaptureHold $mode $focused $text)"
+      }
     }
     foreach ($text in $true, $false) {
       "release $mode text=$text -> $(Get-CaptureRelease $mode $text)"
@@ -1774,7 +1777,7 @@ $form.ContextMenuStrip = $menu
 
 # Data every -EverySeconds. A faster tick opens the card while the pointer is on the
 # window, and closes it one second after the pointer leaves. A capture holds it open only
-# while the text box has keyboard focus or a send is in flight (Get-CaptureHold).
+# while the text box has keyboard focus and typed text, or a send is in flight (Get-CaptureHold).
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = [Math]::Max(5, $EverySeconds) * 1000
 $timer.Add_Tick({
@@ -1803,8 +1806,8 @@ $uiTimer.Add_Tick({
       $script:flash = $null
       Apply-Layout
     }
-    # Only a send in flight or a focused box holds the card open (see Get-CaptureHold).
-    $hold = [bool]($script:quickCapture -and (Get-CaptureHold $script:quickCapture.Mode $tb.Focused))
+    # Only a send in flight or a focused box with typed text holds the card open (see Get-CaptureHold).
+    $hold = [bool]($script:quickCapture -and (Get-CaptureHold $script:quickCapture.Mode $tb.Focused ([bool]$tb.Text.Trim())))
     $inside = $form.Bounds.Contains([System.Windows.Forms.Cursor]::Position)
     if ($inside -or $script:drag -or $hold) {
       $script:outsideSince = $null
@@ -1827,9 +1830,9 @@ $uiTimer.Add_Tick({
       else { $script:animT = [Math]::Max($target, $script:animT - $step) }
       Apply-Frame
     }
-    # The card has closed with capture still open and no focus in the box (the window never took
-    # focus, or lost it before the send ended): end it if empty, keep the typed text if not.
-    if ($script:quickCapture -and -not $script:expanded -and $script:animT -le 0 -and -not $tb.Focused) { Release-Capture }
+    # The card has closed with capture still open: end it if the box is empty (focused or not),
+    # keep the typed text if not (the window never took focus, or lost it before the send ended).
+    if ($script:quickCapture -and -not $script:expanded -and $script:animT -le 0 -and (-not $tb.Focused -or -not $tb.Text.Trim())) { Release-Capture }
   } catch {
     Write-WidgetLog "uiTimer tick error: $($_.Exception.Message)"
   }

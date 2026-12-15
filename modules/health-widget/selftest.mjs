@@ -534,14 +534,22 @@ try {
   // when empty and keeps typed text (and its error) otherwise.
   const hold = (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-CheckHold'], { encoding: 'utf8' })).stdout.split(/\r?\n/).filter(Boolean);
   assert.deepEqual(hold.filter((l) => l.startsWith('hold ')), [
-    'hold edit focused=True -> True',
-    'hold edit focused=False -> False',
-    'hold saving focused=True -> True',
-    'hold saving focused=False -> True',
-    'hold error focused=True -> True',
-    'hold error focused=False -> False',
-    'hold done focused=True -> False',
-    'hold done focused=False -> False',
+    'hold edit focused=True text=True -> True',
+    'hold edit focused=True text=False -> False',
+    'hold edit focused=False text=True -> False',
+    'hold edit focused=False text=False -> False',
+    'hold saving focused=True text=True -> True',
+    'hold saving focused=True text=False -> True',
+    'hold saving focused=False text=True -> True',
+    'hold saving focused=False text=False -> True',
+    'hold error focused=True text=True -> True',
+    'hold error focused=True text=False -> False',
+    'hold error focused=False text=True -> False',
+    'hold error focused=False text=False -> False',
+    'hold done focused=True text=True -> False',
+    'hold done focused=True text=False -> False',
+    'hold done focused=False text=True -> False',
+    'hold done focused=False text=False -> False',
   ]);
   assert.deepEqual(hold.filter((l) => l.startsWith('release ')), [
     'release edit text=True -> keep',

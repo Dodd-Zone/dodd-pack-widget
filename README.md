@@ -38,7 +38,7 @@ It reads GET requests to the local dashboard (`http://127.0.0.1:38472` by defaul
 few files under the workspace's `.dodd` folder. Its one write is Quick capture, the
 dashboard's own `POST /api/inbox`, sent only after the dashboard confirms it serves this
 workspace; a widget started without a workspace has no Quick capture. The send runs in the
-background, and text typed but not sent stays in the field. While the field has keyboard focus, or a send is in flight, the card stays open when the pointer leaves; once you click elsewhere or switch windows, it closes a second after the pointer is away, an empty capture ends, and typed text is shown again the next time the card opens. It never starts a job, answers a decision or begins an update. Drag it anywhere;
+background, and text typed but not sent stays in the field. While you are typing in the field (it has keyboard focus and holds text), or a send is in flight, the card stays open when the pointer leaves. Otherwise it closes a second after the pointer is away: an empty capture ends, and typed text is shown again the next time the card opens. It never starts a job, answers a decision or begins an update. Drag it anywhere;
 it remembers its spot. Right-click offers Refresh, muting the failing jobs shown, and Exit.
 
 ## Support
