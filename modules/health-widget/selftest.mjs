@@ -529,6 +529,128 @@ try {
   assert.match(paste, /keys: enter= ctrl\+enter=submit esc=cancel/);
   console.log('widget selftest: quick capture ok');
 
+  // The card is held open by an open capture only while the text box has keyboard focus or a send is in
+  // flight; an error or an edit nobody is typing in never holds it, and a capture the card closed on ends
+  // when empty and keeps typed text (and its error) otherwise.
+  const hold = (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-CheckHold'], { encoding: 'utf8' })).stdout.split(/\r?\n/).filter(Boolean);
+  assert.deepEqual(hold.filter((l) => l.startsWith('hold ')), [
+    'hold edit focused=True text=True -> True',
+    'hold edit focused=True text=False -> False',
+    'hold edit focused=False text=True -> False',
+    'hold edit focused=False text=False -> False',
+    'hold saving focused=True text=True -> True',
+    'hold saving focused=True text=False -> True',
+    'hold saving focused=False text=True -> True',
+    'hold saving focused=False text=False -> True',
+    'hold error focused=True text=True -> True',
+    'hold error focused=True text=False -> False',
+    'hold error focused=False text=True -> False',
+    'hold error focused=False text=False -> False',
+    'hold done focused=True text=True -> False',
+    'hold done focused=True text=False -> False',
+    'hold done focused=False text=True -> False',
+    'hold done focused=False text=False -> False',
+  ]);
+  assert.deepEqual(hold.filter((l) => l.startsWith('release ')), [
+    'release edit text=True -> keep',
+    'release edit text=False -> end',
+    'release saving text=True -> none',
+    'release saving text=False -> none',
+    'release error text=True -> keep',
+    'release error text=False -> end',
+    'release done text=True -> none',
+    'release done text=False -> none',
+  ]);
+  // A script variable is case-insensitive and a script parameter is typed: a window state kept in
+  // $script:<parameter name> would be turned into text (this made Quick capture's state a string whose
+  // Mode was always empty, so the card never closed). No $script: variable may share a parameter's name.
+  const source = fs.readFileSync(SCRIPT, 'utf8');
+  const params = new Set([...source.slice(0, source.indexOf('\n)')).matchAll(/\$(\w+)\s*(?:=|,|$)/gm)].map((m) => m[1].toLowerCase()));
+  assert.ok(params.has('capture') && params.has('apiurl'), 'the parameter block was read');
+  const code = source.split(/\r?\n/).filter((l) => !l.trimStart().startsWith('#')).join('\n');
+  const clashes = [...new Set([...code.matchAll(/\$script:(\w+)/gi)].map((m) => m[1].toLowerCase()))].filter((n) => params.has(n));
+  assert.deepEqual(clashes, [], 'no $script: variable shares a parameter name');
+
+  // The window's own code, with the window never shown (no focus taken, no pointer moved): the timer is
+  // ticked by hand and the pointer is a flag. The text box has no focus here, so this covers the rules
+  // for a card nobody is typing in: it closes a second after the pointer leaves, an empty capture ends,
+  // typed text (and its error) stays, a send in flight holds the card, and Done closes by itself.
+  const holdDir = path.join(scratch, 'hold');
+  fs.mkdirSync(holdDir, { recursive: true });
+  const driver = String.raw`
+$tick = { [void]$uiTimer.GetType().GetMethod('OnTick', [System.Reflection.BindingFlags]'NonPublic,Instance').Invoke($uiTimer, @([EventArgs]::Empty)) }
+function Run-For([int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { Start-Sleep -Milliseconds 30; & $tick } }
+function Show-State([string]$label) {
+  $mode = if ($null -ne $script:quickCapture) { [string]$script:quickCapture.Mode } else { 'none' }
+  "state $label expanded=$($script:expanded) capture=$mode text=$($tb.Text)"
+}
+function Open-Card { $script:testInside = $true; Run-For 400 }
+function Set-State([string]$Mode, [string]$Text) {
+  $tb.Text = $Text
+  $script:quickCapture = [pscustomobject]@{ Mode = $Mode; Message = 'm'; Preview = ''; Until = (Get-Date).AddSeconds(3) }
+}
+Open-Card
+Start-Capture
+Show-State started
+$tb.Text = 'half a note'
+$script:testInside = $false
+Run-For 400
+Show-State typed-just-left
+Run-For 2200
+Show-State typed-later
+Open-Card
+Show-State typed-reopened
+Set-State edit ''
+$script:testInside = $false
+Run-For 2400
+Show-State empty
+Open-Card
+Set-State error 'failed note'
+$script:testInside = $false
+Run-For 2400
+Show-State error-with-text
+Open-Card
+Set-State error ''
+$script:testInside = $false
+Run-For 2400
+Show-State error-empty
+Open-Card
+Set-State saving 'sending'
+$script:testInside = $false
+Run-For 2400
+Show-State saving
+Set-State error 'sending'
+Run-For 2400
+Show-State saving-failed
+Open-Card
+Set-State done ''
+$script:testInside = $false
+Run-For 2400
+Show-State done
+$form.Close()
+`;
+  const anchors = ['$inside = $form.Bounds.Contains([System.Windows.Forms.Cursor]::Position)', '[void]$form.ShowDialog()'];
+  for (const a of anchors) assert.ok(source.includes(a), 'the window code still has: ' + a);
+  fs.writeFileSync(path.join(holdDir, 'dodd-health.ps1'), source
+    .replace(anchors[0], () => '$inside = [bool]$script:testInside')
+    .replace(anchors[1], () => driver));
+  const holdWs = path.join(scratch, 'hold-ws');
+  fs.mkdirSync(path.join(holdWs, '.dodd'), { recursive: true });
+  const states = Object.fromEntries((await run('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(holdDir, 'dodd-health.ps1'), '-Workspace', holdWs, '-ApiUrl', 'http://127.0.0.1:9'], { encoding: 'utf8', timeout: 120_000 })).stdout
+    .split(/\r?\n/).map((l) => l.match(/^state (\S+) expanded=(\S+) capture=(\S+) text=(.*)$/)).filter(Boolean)
+    .map((m) => [m[1], { open: m[2] === 'True', mode: m[3], text: m[4] }]));
+  assert.deepEqual(states.started, { open: true, mode: 'edit', text: '' }, 'Quick capture starts: the state keeps its Mode');
+  assert.deepEqual(states['typed-just-left'], { open: true, mode: 'edit', text: 'half a note' }, 'the card waits the close delay');
+  assert.deepEqual(states['typed-later'], { open: false, mode: 'edit', text: 'half a note' }, 'no focus in the box: the card closes, the text stays');
+  assert.deepEqual(states['typed-reopened'], { open: true, mode: 'edit', text: 'half a note' }, 'the text shows again when the card opens');
+  assert.deepEqual(states.empty, { open: false, mode: 'none', text: '' }, 'an empty capture ends when the card closes');
+  assert.deepEqual(states['error-with-text'], { open: false, mode: 'error', text: 'failed note' }, 'an error does not hold the card; the unsent text stays');
+  assert.deepEqual(states['error-empty'], { open: false, mode: 'none', text: '' }, 'an error with nothing typed ends');
+  assert.deepEqual(states.saving, { open: true, mode: 'saving', text: 'sending' }, 'a send in flight holds the card');
+  assert.deepEqual(states['saving-failed'], { open: false, mode: 'error', text: 'sending' }, 'a failed send does not hold it');
+  assert.equal(states.done.open, false, 'Done closes with the card');
+  console.log('widget selftest: capture hold ok');
+
   // 15. The window's drawing code runs for each state: -Render writes the bar and the card (and,
   // with the dashboard up, the card with capture open) as PNG files at their pixel size.
   const renderAt = async (apiUrl, extra = []) => {
