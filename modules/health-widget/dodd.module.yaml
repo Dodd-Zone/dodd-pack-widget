@@ -1,0 +1,6 @@
+name: health-widget
+description: Optional Windows widget that shows Dodd health.
+dashboardStartup:
+  version: 1
+  entry: start.cjs
+  stopEntry: stop.ps1

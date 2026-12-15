@@ -1,0 +1,10 @@
+{
+  "name": "@dodd/widget",
+  "version": "0.4.0",
+  "private": true,
+  "license": "MIT",
+  "files": [
+    "dodd.pack.yaml",
+    "modules"
+  ]
+}

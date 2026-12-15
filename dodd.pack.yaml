@@ -1,0 +1,42 @@
+schema: dodd.pack/1
+id: widget
+version: 0.4.0
+label: Health Widget
+description: An optional always-on-top Windows widget that shows what needs you in a Dodd workspace without opening the dashboard. It starts with the dashboard, opens the right page in one click, and writes only through Quick capture.
+packApi: 1
+# Windows only: PowerShell 5.1 and WinForms. On Linux and macOS the gate holds the pack.
+platforms: [win32]
+# Tested on core 0.60.0.
+host:
+  core: ">=0.60.0 <0.61.0"
+requires:
+  capabilities: []
+contributions:
+  # The dashboard runs start.cjs when it starts. The module manifest's stopEntry (stop.ps1) is
+  # run by the core's update while this contribution is declared and active. The module manifest
+  # is listed because it names the stop script, which is code the core runs.
+  - id: health-widget
+    type: startup
+    entry: modules/health-widget/start.cjs
+    files:
+      - modules/health-widget/dodd.module.yaml
+      - modules/health-widget/dodd-health.ps1
+      - modules/health-widget/stop.ps1
+      - modules/health-widget/start.cmd
+      - modules/health-widget/restart.cmd
+# The widget reads the core's update status script and the dashboard's HTTP routes, and posts
+# Quick capture notes to /api/inbox. There is no capability grant for any of them yet.
+x-core-internals:
+  via: modules/health-widget/dodd-health.ps1
+  scripts:
+    - ops/scripts/update-status.mjs
+  routes:
+    - /api/jobs
+    - /api/jobs/pause
+    - /api/workspace-config
+    - /api/decisions
+    - /api/tasks
+    - /api/inbox
+    - /api/lessons
+  reads: [the workspace .dodd folder, .env, open.bat and start.bat, the local dashboard (GET)]
+  writes: [<workspace>/.dodd/widget (position, mute settings, log), one inbox note per Quick capture (POST /api/inbox)]

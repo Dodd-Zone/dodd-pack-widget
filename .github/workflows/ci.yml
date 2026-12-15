@@ -1,0 +1,86 @@
+name: CI
+
+# GitHub-hosted runners only, so the jobs stay short.
+#
+# The widget is Windows-only. Its self-test skips elsewhere, so Ubuntu only checks the
+# Node entry's syntax and that skip. On Windows the self-test also runs the core's
+# ops/scripts/update-status.mjs, so every job checks out and installs the Dodd core at the tag
+# this release is tested against (v0.60.0, the whole of host.core). The core is public: its
+# checkout needs no key. The contract self-test runs on every runner (the gate takes the
+# platform as an input).
+
+on:
+  pull_request:
+  push:
+    branches: [main, stage]
+  workflow_dispatch:
+    inputs:
+      core-ref:
+        description: "Core branch, tag or commit to test against (default: the matrix)"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }}, Node ${{ matrix.node }}, core ${{ matrix.core-ref }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # 24 (the floor) and 26 (the current release), as in the Worktrees pack.
+        node: [24, 26]
+        core-ref: [v0.60.0]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      DODD_NO_BROWSER: "1"
+    steps:
+      - name: No line-ending conversion
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          path: pack
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: A fresh checkout is byte-identical to the committed tree
+        working-directory: pack
+        run: node scripts/checkout-exact.selftest.mjs
+      - name: Syntax of the Node entry
+        working-directory: pack
+        run: node --check modules/health-widget/start.cjs
+      - name: Core checkout
+        uses: actions/checkout@v4
+        with:
+          repository: Dodd-Zone/dodd
+          ref: ${{ inputs.core-ref || matrix.core-ref }}
+          path: core
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: core/package.json
+      - name: Install the core
+        working-directory: core
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Self-test (needs the core on Windows; skips elsewhere)
+        working-directory: pack
+        shell: bash
+        env:
+          CORE_DIR: ${{ github.workspace }}/core
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then export DODD_CORE_ROOT="$CORE_DIR"; fi
+          node modules/health-widget/selftest.mjs
+      - name: Contract self-test (every platform, the gate takes the platform as an input)
+        working-directory: pack
+        shell: bash
+        env:
+          CORE_DIR: ${{ github.workspace }}/core
+        run: DODD_CORE_ROOT="$CORE_DIR" node scripts/contract.selftest.mjs

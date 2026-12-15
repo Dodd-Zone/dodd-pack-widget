@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# Batch files keep CRLF bytes in the repository and in every checkout: -text turns every conversion off,
+# so a release folder is byte-identical to its tag (the core compares them). Do not use eol=crlf.
+*.cmd -text
+*.ps1 text eol=lf
