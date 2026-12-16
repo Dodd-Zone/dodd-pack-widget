@@ -113,7 +113,7 @@ core runs `stop.ps1` without it, so the `DODD_HOME` of the update decides.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pack-dark.png">
-  <img src="docs/assets/pack-light.png" width="100%" alt="Health Widget pack: dodd packs install widget, the core's gate, then its one contribution: health-widget, a Windows-only startup → the always-on-top bar and card, which read the local dashboard.">
+  <img src="docs/assets/pack-light.png" width="100%" alt="Health Widget pack: dodd packs install widget --yes, the core's gate, then its one contribution: health-widget, a Windows-only startup → the always-on-top bar and card, which read the local dashboard.">
 </picture>
 
 The pack's one contribution is a `startup`: the dashboard runs `start.cjs` when it starts, and the
@@ -189,7 +189,7 @@ its spot. Right-click offers Refresh, muting the failing jobs shown, and Exit.
 The widget reads the dashboard, not the agent, so Claude Code, Codex and Antigravity make no
 difference to it: it works the same whichever harness you use. It does not run on Linux or macOS,
 and the dashboard skips it there. `dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.62.0"` and
-`platforms: [win32]`; the pack is tested on core 0.60.0 and a core 0.61 development build.
+`platforms: [win32]`; the pack is tested on core 0.60.0 and on a 0.61 build before the 0.61.0 release.
 
 ## Reference
 
