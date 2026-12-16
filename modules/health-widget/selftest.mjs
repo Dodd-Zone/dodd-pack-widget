@@ -97,11 +97,11 @@ try {
   let out = await probe(['-ApiUrl', api]);
   // The bar names the failing job; every row opens the page for it.
   assert.match(out, /status: Up \[ok\]/);
-  assert.match(out, /pill: Failed \[bad\] \| CI Sync \u00d73 \| 2 questions \| 1 overdue \| 1 today \| 3 to review\r?\n/);
-  assert.match(out, /need job: Failed \[bad\] CI Sync \(\u00d73\), opens \/system\?job=ci-sync\r?\n/);
+  assert.match(out, /pill: 8 need you \| Failed \[bad\] \| CI Sync \u00b7 3 failed runs \| 2 questions \| 1 overdue \| 1 today \| 3 to review\r?\n/);
+  assert.match(out, /need job: Failed \[bad\] CI Sync \(3 failed runs\), opens \/system\?job=ci-sync\r?\n/);
   assert.doesNotMatch(out, /Off Job|Other Scheduler Job/);
-  assert.match(out, /need question: Question \[warn\] Ship the widget redesign\? \(Q-1\), opens \/\r?\n/);
-  assert.match(out, /need question: Question \[warn\] Archive the old frames\? \(Q-2\), opens \/\r?\n/);
+  assert.match(out, /need question: Question \[warn\] Ship the widget redesign\?, opens \/\r?\n/);
+  assert.match(out, /need question: Question \[warn\] Archive the old frames\?, opens \/\r?\n/);
   assert.match(out, /need overdue: Late \[warn\] 1 task overdue, opens \/tasks\?view=list&scope=overdue\r?\n/);
   assert.match(out, /need today: Today \[warn\] 1 task due today, opens \/tasks\?view=list&scope=due-today\r?\n/);
   assert.match(out, /need review: Review \[warn\] 3 lessons to review, opens \/review\r?\n/);
@@ -119,7 +119,7 @@ try {
   fs.writeFileSync(settings, JSON.stringify({ muted: ['ci-sync'] }));
   out = await probe(['-ApiUrl', api, '-SettingsFile', settings]);
   assert.doesNotMatch(out, /need job/);
-  assert.match(out, /pill: Question \[warn\] \| Ship the widget redesign\? \| \+1 question/);
+  assert.match(out, /pill: 7 need you \| Question \[warn\] \| Ship the widget redesign\? \| \+1 question/);
   assert.match(out, /fact: Muted 1, opens \/system/);
   console.log('widget selftest: muted job ok');
 
@@ -476,8 +476,25 @@ try {
   answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
   out = await probe(['-ApiUrl', api]);
   assert.equal([...out.matchAll(/^need /gm)].length, 6);
-  assert.match(out, /more: 2, opens \/\r?\n/);
-  assert.match(out, /pill: Failed \[bad\] \| Job 0 ×8 \| \+7 failing\r?\n/);
+  assert.match(out, /more: Show 2 remaining items, opens \/\r?\n/);
+  assert.match(out, /pill: 8 need you \| Failed \[bad\] \| Job 0 \u00b7 8 failed runs \| \+7 failing jobs\r?\n/);
+  // A source that failed is said in the bar even when something else leads: the counts it would
+  // have added are missing, and a missing count looks like zero.
+  answers['/api/tasks?open=1'] = 500;
+  out = await probe(['-ApiUrl', api]);
+  assert.match(out, /pill: 8 need you \| Failed \[bad\] \| Job 0 \u00b7 8 failed runs \| could not read tasks \| \+7 failing jobs\r?\n/);
+  assert.match(out, /partial: tasks\r?\n/);
+  // The total is the sum of the things the bar counts, so it is never smaller than a count beside it.
+  answers['/api/jobs'] = [job('j0', 'Job 0', st({ consecutiveFailures: 2, lastRun: { status: 'failed' } }))];
+  answers['/api/decisions'] = { decisions: [{ id: 'Q-1', question: 'First?' }, { id: 'Q-2', question: 'Second?' }] };
+  answers['/api/lessons'] = { pending: [{ id: 'l1' }, { id: 'l2' }, { id: 'l3' }] };
+  answers['/api/tasks?open=1'] = { tasks: Array.from({ length: 23 }, (_, i) => ({ id: 'T' + i, due: ymd(yesterday) })) };
+  out = await probe(['-ApiUrl', api]);
+  assert.match(out, /pill: 29 need you \| Failed \[bad\] \| Job 0 \u00b7 2 failed runs \| 2 questions \| 23 overdue \| 3 to review\r?\n/, 'one job, 2 questions, 23 tasks and 3 lessons are 29');
+  for (const line of out.match(/^pill: .*$/m)[0].split(' | ')) {
+    const n = Number(line.match(/^(\d+) (?:questions?|overdue|today|to review)/)?.[1] ?? 0);
+    assert.ok(n <= 29, 'no count beside the total is larger than it');
+  }
   Object.assign(answers, saved);
   console.log('widget selftest: partial reads, all clear and overflow ok');
 
@@ -681,6 +698,47 @@ $form.Close()
     }
   }
   console.log('widget selftest: render ok');
+
+  // 16. What the pictures say (-Render also lists their text): the bar leads with the total and
+  // always says a source could not be read; the card says what its overflow link counts, keeps a
+  // long question whole on two lines, and wraps the explanation of a foreign or unconfirmed dashboard.
+  const textOf = (out, name) => [...out.matchAll(new RegExp(`^text ${esc(name)}: (.*)$`, 'gm'))].map((m) => m[1].replace(/\r$/, ''));
+  const clarity = { ...answers };
+  answers['/api/decisions'] = { decisions: [{ id: 'Q-9', question: 'Ship Orbit 2.8.1 on Friday or wait for the vendor patch?' }] };
+  answers['/api/tasks?open=1'] = 500;
+  answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
+  shot = await renderAt(api);
+  const bar = textOf(shot.out, 'pill.png');
+  assert.ok(bar.includes('12 need you \u00b7'), `the bar leads with the total: ${bar}`);
+  assert.ok(bar.some((t) => /could not read tasks/.test(t)), `the bar says a source failed: ${bar}`);
+  assert.ok(bar.includes('Job 0 \u00b7 8 failed runs'), `failed runs are spelled out: ${bar}`);
+  assert.ok(bar.some((t) => /\+\d+ more items?$/.test(t)), `the bar's overflow says what it counts: ${bar}`);
+  assert.ok(!bar.some((t) => /\u00d78|\+\d+ more$/.test(t)), 'no bare count');
+  // A long job name is shortened before its failed-run count is: the count stays whole.
+  answers['/api/jobs'] = [job('long', 'A scheduled job whose name is far too long for the bar', st({ consecutiveFailures: 3, lastRun: { status: 'failed' } }))];
+  const longBar = textOf((await renderAt(api)).out, 'pill.png');
+  assert.ok(longBar.some((t) => t.endsWith('\u00b7 3 failed runs') && t.includes('\u2026')), `the name is cut, the count is not: ${longBar}`);
+  answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
+  const card = textOf(shot.out, 'card.png');
+  assert.ok(card.includes('Show 4 remaining items in Today'), `the overflow link says what it counts: ${card}`);
+  assert.ok(card.some((t) => /Could not read: tasks/.test(t)), 'the card names the failed source');
+  // The long question: two lines at the row's full width (a short list, so it is among the rows shown).
+  answers['/api/jobs'] = [job('j0', 'Job 0', st({ consecutiveFailures: 3, lastRun: { status: 'failed' } }))];
+  shot = await renderAt(api);
+  const words = textOf(shot.out, 'card.png').join(' ');
+  assert.match(words, /Ship Orbit 2\.8\.1 on Friday/);
+  assert.match(words, /wait for the vendor patch\?/, 'the question keeps its alternative');
+  assert.doesNotMatch(words, /Q-9/, 'the id is left to the opened record');
+  assert.ok(!card.some((t) => t.endsWith('\u2026') && /Ship|vendor/.test(t)), 'the question is not cut');
+  const foreignWs = path.join(scratch, 'other-ws');
+  fs.mkdirSync(foreignWs, { recursive: true });
+  answers['/api/workspace-config'] = { path: path.join(foreignWs, 'dodd.config.yaml'), error: null };
+  shot = await renderAt(api);
+  const foreignCard = textOf(shot.out, 'card.png');
+  assert.ok(foreignCard.length >= 4 && foreignCard.some((t) => /serves another workspace|so nothing from it/.test(t)), `the explanation is wrapped, not one cut line: ${foreignCard}`);
+  assert.ok(!foreignCard.some((t) => t.endsWith('\u2026')), 'and not cut');
+  Object.assign(answers, clarity);
+  console.log('widget selftest: clarity ok');
 } finally {
   server.close();
   fs.rmSync(scratch, { recursive: true, force: true });

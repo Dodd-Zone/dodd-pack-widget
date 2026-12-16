@@ -12,20 +12,19 @@ It is DPI-aware: at 125% or 150% display scaling it draws at that scale, sharp, 
 being stretched by Windows. It follows the system scale (the primary display's at sign-in); on a
 second display with another scale Windows still stretches it.
 
-At rest it is a slim bar that names the most urgent item and counts the rest, for example
-`Dodd | [Failed] Lessons Intake ×2 · 23 overdue · 1 today · 30 to review`, or
-`[All clear]` when nothing waits. With the pointer on it, the bar opens into a card:
+At rest it is a slim bar. It leads with the total, then names the most urgent item and counts the rest, for example
+`Dodd | 55 need you · [Failed] Lessons Intake · 2 failed runs · 23 overdue · 1 today · 30 to review`, or
+`[All clear]` when nothing waits. The total is the sum of the things the bar counts (here 1 failed job, 23 overdue tasks, 1 due today and 30 lessons), so it is never smaller than a count beside it. When the counts do not fit, the bar ends with `+N more items`: the things in the groups it does not name. With the pointer on it, the bar opens into a card:
 
 | Part | What it shows | A click opens |
 | --- | --- | --- |
 | Header | the dashboard's state (Up, Down, Updating, Other workspace, Unconfirmed, Checking), its address and when it was read | |
-| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. More rows are counted. | the job (`/system?job=<id>`), Dodd status, Today, the overdue or due-today task list, Review |
+| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. Rows left out of the card are counted by row, not by thing: the card ends with `Show N remaining items in Today`, and its "Needs you" count is of rows too (23 overdue tasks are one row), so it can differ from the bar's total. A question takes the row's full width, up to two lines; its id is on the opened record. | the job (`/system?job=<id>`), Dodd status, Today, the overdue or due-today task list, Review |
 | Facts | inbox notes, unread job reports, muted jobs | the inbox, the reading list, System |
 | Quick capture | a field that adds one note to the inbox; it keeps line breaks (Ctrl+Enter saves, Esc cancels). Only a widget bound to a workspace offers it. | |
 | Open dashboard | | Today |
 
-A source the widget could not read is named ("Could not read: tasks"), never shown as zero,
-and the bar then says "Partial", not "All clear". With the dashboard down the card says
+A source the widget could not read is named ("Could not read: tasks"), never shown as zero. The bar says so whenever one failed, even when something else leads (`· could not read tasks`), and says "Partial", not "All clear", when nothing else waits. With the dashboard down, or serving another workspace, the card wraps its explanation instead of cutting it to one line. With the dashboard down the card says
 where it was expected and, when the workspace has a `start.bat`, offers to copy the
 command that starts it; "Check again" reads at once.
 
@@ -55,8 +54,8 @@ use. It does not run on Linux or macOS, and the dashboard skips it there.
 
 ## Compatibility
 
-`dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.61.0"` and `platforms: [win32]`. The
-pack is tested on core 0.60.0. On Linux and macOS, and on a
+`dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.62.0"` and `platforms: [win32]`. The
+pack is tested on core 0.60.0 and a core 0.61 development build. On Linux and macOS, and on a
 core outside the range, the gate holds the pack and the widget does not start.
 
 The pack's one contribution is a `startup`: the dashboard runs `start.cjs` when it
@@ -71,7 +70,7 @@ keeps this pack off such a core.
 ## Install and use
 
 Clone this repository beside the workspace (`git clone https://github.com/Dodd-Zone/dodd-pack-widget.git`)
-and check out the release tag `v0.4.1`, next to a compatible Dodd core. Add this pack's `modules` directory to
+and check out the release tag `v0.4.2`, next to a compatible Dodd core. Add this pack's `modules` directory to
 `moduleRoots` in the workspace configuration, and restart the dashboard.
 The widget starts with the dashboard on Windows only, at whatever port it listens on (see "Ports and workspaces").
 
