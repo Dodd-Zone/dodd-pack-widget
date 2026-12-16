@@ -70,7 +70,7 @@ keeps this pack off such a core.
 ## Install and use
 
 Clone this repository beside the workspace (`git clone https://github.com/Dodd-Zone/dodd-pack-widget.git`)
-and check out the release tag `v0.4.1`, next to a compatible Dodd core. Add this pack's `modules` directory to
+and check out the release tag `v0.4.2`, next to a compatible Dodd core. Add this pack's `modules` directory to
 `moduleRoots` in the workspace configuration, and restart the dashboard.
 The widget starts with the dashboard on Windows only, at whatever port it listens on (see "Ports and workspaces").
 
