@@ -5,7 +5,7 @@ name: CI
 # The widget is Windows-only. Its self-test skips elsewhere, so Ubuntu only checks the
 # Node entry's syntax and that skip. On Windows the self-test also runs the core's
 # ops/scripts/update-status.mjs, so every job checks out and installs the Dodd core at the tag
-# this release is tested against (v0.60.0, the whole of host.core). The core is public: its
+# this release is tested against (every tag of host.core: v0.60.0 and v0.61.0). The core is public: its
 # checkout needs no key. The contract self-test runs on every runner (the gate takes the
 # platform as an input).
 
@@ -71,7 +71,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         # 24 (the floor) and 26 (the current release), as in the Worktrees pack.
         node: [24, 26]
-        core-ref: [v0.60.0]
+        core-ref: [v0.60.0, v0.61.0]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     env:
