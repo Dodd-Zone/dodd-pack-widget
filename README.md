@@ -54,8 +54,8 @@ use. It does not run on Linux or macOS, and the dashboard skips it there.
 
 ## Compatibility
 
-`dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.61.0"` and `platforms: [win32]`. The
-pack is tested on core 0.60.0. On Linux and macOS, and on a
+`dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.62.0"` and `platforms: [win32]`. The
+pack is tested on core 0.60.0 and a core 0.61 development build. On Linux and macOS, and on a
 core outside the range, the gate holds the pack and the widget does not start.
 
 The pack's one contribution is a `startup`: the dashboard runs `start.cjs` when it

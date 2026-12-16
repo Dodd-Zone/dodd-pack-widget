@@ -4,6 +4,7 @@ Health Widget pack (`Dodd-Zone/dodd-pack-widget`).
 
 ## Unreleased
 
+- **Changed:** Supports core 0.61: `host.core` is now `>=0.60.0 <0.62.0` (was `>=0.60.0 <0.61.0`), so the widget stays active on core 0.60.x and 0.61.x. No change to the widget: the update-status script and the dashboard routes it reads did not change between core 0.60.0 and 0.61. The contract self-test now expects core 0.60.0, 0.60.99, 0.61.0 and 0.61.99 to activate the pack and core 0.53.0, 0.59.99 and 0.62.0 to hold it.
 - **Changed:** The bar leads with the total ("10 need you", the sum of the things it counts) and says "could not read tasks" whenever a source failed, even when something else is the most urgent item. Its overflow reads "+4 more items" and the card's link "Show 4 remaining items in Today", so each says what it counts. A failing job reads "3 failed runs", not "×3".
 - **Changed:** The card wraps the explanation for "Other workspace", "Unconfirmed" and "Down" instead of cutting it to one line, and a question uses the row's full width on up to two lines. The question id is no longer shown on the row: the opened record has it.
 
