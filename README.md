@@ -2,33 +2,16 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Health Widget pack: what needs you, in a small always-on-top Windows bar. Install with dodd packs install widget.">
+  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Health Widget pack. See what needs your attention from the Windows desktop.">
 </picture>
 
 <p>
-  <a href="https://github.com/Dodd-Zone/dodd"><b>Dōdd core</b></a> ·
-  <a href="#install"><b>Install</b></a> ·
+  <a href="https://dodd.zone/"><b>Website</b></a> ·
+  <a href="#install"><b>Setup</b></a> ·
   <a href="https://github.com/Dodd-Zone/dodd/blob/main/docs/widget.md"><b>Docs</b></a> ·
   <a href="https://github.com/Dodd-Zone/dodd-pack-widget/tags"><b>Releases</b></a> ·
-  <a href="CHANGELOG.md"><b>Changelog</b></a> ·
-  <a href="https://dodd.zone"><b>Website</b></a>
+  <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
-
-<a href="https://github.com/Dodd-Zone/dodd-pack-widget/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/Dodd-Zone/dodd-pack-widget/ci.yml?branch=main&style=flat-square&label=ci"></a>
-<a href="https://github.com/Dodd-Zone/dodd-pack-widget/tags"><img alt="Latest release tag" src="https://img.shields.io/github/v/tag/Dodd-Zone/dodd-pack-widget?sort=semver&style=flat-square&label=release"></a>
-<a href="dodd.pack.yaml"><img alt="Supports Dōdd core 0.60 and 0.61" src="https://img.shields.io/badge/core-%3E%3D0.60%20%3C0.62-5f6b69?style=flat-square"></a><!-- core range = host.core in dodd.pack.yaml: update this badge with the range -->
-<a href="#support"><img alt="Windows only" src="https://img.shields.io/badge/platform-Windows-5f6b69?style=flat-square"></a>
-<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/Dodd-Zone/dodd-pack-widget?style=flat-square"></a>
-
-<br><br>
-
-<img src="docs/assets/screens/bar.png" width="396" alt="The widget's bar with sample data: 4 need you, a Late tag with 2 tasks overdue, and 2 due today.">
-
-<br>
-
-<img src="docs/assets/screens/card.png" width="396" alt="The widget's card with sample data: Needs you 2, with rows for 2 overdue tasks and 2 tasks due today, then the Quick capture field and the Open dashboard link.">
-
-<sub>The bar at rest and the card it opens into, rendered from a test workspace with sample tasks.</sub>
 
 </div>
 
@@ -67,15 +50,26 @@ that shows how healthy a Dōdd workspace is, without opening the dashboard. Dōd
 </tr>
 </table>
 
+<div align="center">
+
+<img src="docs/assets/screens/bar.png" width="396" alt="The widget's bar with sample data: 4 need you, a Late tag with 2 tasks overdue, and 2 due today.">
+
+<br>
+
+<img src="docs/assets/screens/card.png" width="396" alt="The widget's card with sample data: Needs you 2, with rows for 2 overdue tasks and 2 tasks due today, then the Quick capture field and the Open dashboard link.">
+
+<sub>The bar at rest and the card it opens into, rendered from a test workspace with sample tasks.</sub>
+
+</div>
+
 ## Install
 
 > [!IMPORTANT]
-> Windows only: PowerShell 5.1 and WinForms. You need a Dōdd core in `>=0.60.0 <0.62.0`
-> (`host.core` in [`dodd.pack.yaml`](dodd.pack.yaml)). On Linux and macOS, and on a core outside the
-> range, the gate holds the pack and the widget does not start.
+> You need Windows with PowerShell 5.1 and WinForms, Git for catalog installation,
+> and a core compatible with `host.core` in [`dodd.pack.yaml`](dodd.pack.yaml).
 
-Pick it when `setup` offers the catalog packs (`--packs widget`), or add it later. With the dashboard
-stopped:
+Choose Health Widget during setup (or pass `--packs widget`). To add it later in a versions-layout
+install, stop the dashboard and run:
 
 ```bash
 dodd packs install widget         # shows what it would install; changes nothing
@@ -92,7 +86,7 @@ at whatever port it listens on (see [Ports and workspaces](#ports-and-workspaces
 <br>
 
 Clone this repository beside the workspace (`git clone https://github.com/Dodd-Zone/dodd-pack-widget.git`)
-and check out the release tag `v0.4.2`, next to a compatible Dōdd core. Add this pack's `modules`
+and check out a [release tag](https://github.com/Dodd-Zone/dodd-pack-widget/tags) compatible with your core. Add this pack's `modules`
 directory to `moduleRoots` in the workspace configuration, and restart the dashboard.
 
 Set `DODD_WIDGET=0` to suppress automatic startup. For a manual launch, set `DODD_CORE_ROOT` to the
@@ -188,8 +182,8 @@ its spot. Right-click offers Refresh, muting the failing jobs shown, and Exit.
 
 The widget reads the dashboard, not the agent, so Claude Code, Codex and Antigravity make no
 difference to it: it works the same whichever harness you use. It does not run on Linux or macOS,
-and the dashboard skips it there. `dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.62.0"` and
-`platforms: [win32]`; the pack is tested on core 0.60.0 and on a 0.61 build before the 0.61.0 release.
+and the dashboard skips it there. `dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.64.0"` and
+`platforms: [win32]`. The pack has been tested on core 0.60.0, a 0.61 development build and 0.63.0.
 
 ## Reference
 
