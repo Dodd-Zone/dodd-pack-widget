@@ -182,8 +182,8 @@ its spot. Right-click offers Refresh, muting the failing jobs shown, and Exit.
 
 The widget reads the dashboard, not the agent, so Claude Code, Codex and Antigravity make no
 difference to it: it works the same whichever harness you use. It does not run on Linux or macOS,
-and the dashboard skips it there. `dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.62.0"` and
-`platforms: [win32]`; the pack is tested on core 0.60.0 and on a 0.61 build before the 0.61.0 release.
+and the dashboard skips it there. `dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.64.0"` and
+`platforms: [win32]`. The pack has been tested on core 0.60.0, a 0.61 development build and 0.63.0.
 
 ## Reference
 
