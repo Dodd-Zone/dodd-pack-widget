@@ -4,7 +4,22 @@ Health Widget pack (`Dodd-Zone/dodd-pack-widget`).
 
 ## Unreleased
 
+## 0.4.4 (2026-12-19)
+
+- **Changed:** Support Dodd 0.64.x — host.core is >=0.60.0 <0.65.0. The minimum core version is unchanged.
+
+### Upgrade notes
+
+None.
+
+## 0.4.3 (2026-12-18)
+
 - **Changed:** The pack now supports core 0.62.x and 0.63.x. The supported range is `>=0.60.0 <0.64.0`. The contract test checks both new minor versions and verifies that core 0.64.0 holds the pack.
+
+### Upgrade notes
+
+- **After:** If the workspace uses `dodd.packs.lock.json`, refresh the widget entry to 0.4.3 (`dodd packs lock --preview`, then `--write`). Restart the dashboard to load the new version.
+- **Verify:** On Windows, Dodd status shows the widget as active and the bar opens with the dashboard.
 
 ## 0.4.2 (2026-12-16)
 
