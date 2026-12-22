@@ -606,7 +606,7 @@ function Build-Model {
     $needs += New-Need 'today' (New-Tag 'Today' 'warn' $glyph.clock) (Get-Plural $S.Tasks.DueToday 'task due today' 'tasks due today') '' '/tasks?view=list&scope=due-today' "$($S.Tasks.DueToday) today" '' '' $S.Tasks.DueToday
   }
   if ($S.Triage.Lessons) {
-    $needs += New-Need 'review' (New-Tag 'Review' 'warn' $glyph.ring) (Get-Plural $S.Triage.Lessons 'lesson to review' 'lessons to review') '' '/review' "$($S.Triage.Lessons) to review" '' '' $S.Triage.Lessons
+    $needs += New-Need 'review' (New-Tag 'Review' 'warn' $glyph.ring) (Get-Plural $S.Triage.Lessons 'lesson to review' 'lessons to review') '' '/library/lessons?tab=queue' "$($S.Triage.Lessons) to review" '' '' $S.Triage.Lessons
   }
   $m.Needs = @($needs | Select-Object -First $maxRows)
   $m.More = [Math]::Max(0, $needs.Count - $maxRows)
@@ -1360,9 +1360,10 @@ function Paint-Ops {
         $pen.Dispose()
       }
       'mark' {
-        # The Dodd mark: a ring with a short bar above it, in platinum.
+        # The Dodd mark: a platinum ring with a short emerald bar (the macron) above it.
         $pen = New-Object System.Drawing.Pen((Get-Faded 'platinum' $alpha), 2)
         $g.DrawEllipse($pen, [single]($op.X + 1), [single]($op.Y + 3), [single]10, [single]10)
+        $pen.Color = Get-Faded 'emerald' $alpha
         $g.DrawLine($pen, [single]($op.X + 3), [single]$op.Y, [single]($op.X + 9), [single]$op.Y)
         $pen.Dispose()
       }

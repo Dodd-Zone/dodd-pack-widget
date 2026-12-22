@@ -1,6 +1,8 @@
 <div align="center">
 
 <picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/banner-phone-dark.svg">
+  <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
   <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Health Widget pack. See what needs your attention from the Windows desktop.">
 </picture>
@@ -138,7 +140,7 @@ name. With the pointer on it, the bar opens into a card:
 | Part | What it shows | A click opens |
 | --- | --- | --- |
 | Header | the dashboard's state (Up, Down, Updating, Other workspace, Unconfirmed, Checking), its address and when it was read | |
-| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. Rows left out of the card are counted by row, not by thing: the card ends with `Show N remaining items in Today`, and its "Needs you" count is of rows too (23 overdue tasks are one row), so it can differ from the bar's total. A question takes the row's full width, up to two lines; its id is on the opened record. | the job (`/system?job=<id>`), Dōdd status, Today, the overdue or due-today task list, Review |
+| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. Rows left out of the card are counted by row, not by thing: the card ends with `Show N remaining items in Today`, and its "Needs you" count is of rows too (23 overdue tasks are one row), so it can differ from the bar's total. A question takes the row's full width, up to two lines; its id is on the opened record. | the job (`/system?job=<id>`), Dōdd status, Today, the overdue or due-today task list, the lessons waiting for you (Lessons, Candidates) |
 | Facts | inbox notes, unread job reports, muted jobs | the inbox, the reading list, System |
 | Quick capture | a field that adds one note to the inbox; it keeps line breaks (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels). Only a widget bound to a workspace offers it. | |
 | Open dashboard | | Today |
