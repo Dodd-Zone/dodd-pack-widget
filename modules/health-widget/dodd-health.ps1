@@ -1360,9 +1360,10 @@ function Paint-Ops {
         $pen.Dispose()
       }
       'mark' {
-        # The Dodd mark: a ring with a short bar above it, in platinum.
+        # The Dodd mark: a platinum ring with a short emerald bar (the macron) above it.
         $pen = New-Object System.Drawing.Pen((Get-Faded 'platinum' $alpha), 2)
         $g.DrawEllipse($pen, [single]($op.X + 1), [single]($op.Y + 3), [single]10, [single]10)
+        $pen.Color = Get-Faded 'emerald' $alpha
         $g.DrawLine($pen, [single]($op.X + 3), [single]$op.Y, [single]($op.X + 9), [single]$op.Y)
         $pen.Dispose()
       }
