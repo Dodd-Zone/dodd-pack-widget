@@ -4,6 +4,19 @@ Health Widget pack (`Dodd-Zone/dodd-pack-widget`).
 
 ## Unreleased
 
+## 0.4.5 (2026-12-22)
+
+- **Changed:** Support Dodd 0.65.x — host.core is >=0.60.0 <0.66.0. The minimum core version is unchanged.
+- **Changed:** The README has a new banner with the green and platinum logo, and a version of it for phones.
+- **Fixed:** The "lessons to review" row opens those lessons, not the Review page.
+- **Fixed:** The logo in the bar and the card has its green macron, like the Dodd logo everywhere else.
+- **Security:** A manual CI run tests only a released core: core-ref must be a vX.Y.Z tag.
+- **Security:** Pin CI actions to reviewed commits so moving a version tag cannot change what runs.
+
+### Upgrade notes
+
+None.
+
 ## 0.4.4 (2026-12-19)
 
 - **Changed:** Support Dodd 0.64.x — host.core is >=0.60.0 <0.65.0. The minimum core version is unchanged.
