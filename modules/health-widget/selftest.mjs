@@ -675,7 +675,7 @@ $form.Close()
     const r = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Render', dir, '-Workspace', ws, '-ApiUrl', apiUrl, ...extra], { encoding: 'utf8' });
     const files = fs.readdirSync(dir).sort();
     for (const f of files) assert.deepEqual([...fs.readFileSync(path.join(dir, f)).subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `${f} is a PNG`);
-    return { files, out: r.stdout };
+    return { dir, files, out: r.stdout };
   };
   let shot = await renderAt(api);
   assert.deepEqual(shot.files, ['card-capture.png', 'card-captured.png', 'card.png', 'pill.png']);
@@ -696,6 +696,16 @@ $form.Close()
       assert.equal(big[f].w, Math.round(at1[f].w * scale), `${f} width at ${scale}`);
       assert.equal(big[f].h, Math.round(at1[f].h * scale), `${f} height at ${scale}`);
     }
+  }
+  // The logo in the bar and the card: a platinum ring with the green macron, never one colour.
+  shot = await renderAt(api, ['-RenderScale', '2']);
+  const colours = async (file, points) => {
+    const read = points.map(([x, y]) => `$b.GetPixel(${x}, ${y}).ToArgb().ToString('X8').Substring(2)`).join('; ');
+    const r = await run('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap '${path.join(shot.dir, file).replaceAll("'", "''")}'; ${read}; $b.Dispose()`], { encoding: 'utf8' });
+    return r.stdout.trim().split(/\s+/);
+  };
+  for (const [file, macron, ring] of [['pill.png', [36, 20], [26, 36]], ['card.png', [44, 32], [34, 48]]]) {
+    assert.deepEqual(await colours(file, [macron, ring]), ['42DDA0', 'DFEAE8'], `${file}: a green macron over a platinum ring`);
   }
   console.log('widget selftest: render ok');
 
