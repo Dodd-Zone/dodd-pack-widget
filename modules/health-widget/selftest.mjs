@@ -104,7 +104,7 @@ try {
   assert.match(out, /need question: Question \[warn\] Archive the old frames\?, opens \/\r?\n/);
   assert.match(out, /need overdue: Late \[warn\] 1 task overdue, opens \/tasks\?view=list&scope=overdue\r?\n/);
   assert.match(out, /need today: Today \[warn\] 1 task due today, opens \/tasks\?view=list&scope=due-today\r?\n/);
-  assert.match(out, /need review: Review \[warn\] 3 lessons to review, opens \/review\r?\n/);
+  assert.match(out, /need review: Review \[warn\] 3 lessons to review, opens \/library\/lessons\?tab=queue\r?\n/);
   assert.match(out, new RegExp(`fact: Inbox 1, opens ${esc(inboxPage)}\\r?\\n`));
   assert.match(out, /fact: Unread 3, opens \/library\?view=reading/);
   assert.match(out, /actions: capture, open/);

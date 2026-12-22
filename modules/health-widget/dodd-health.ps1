@@ -606,7 +606,7 @@ function Build-Model {
     $needs += New-Need 'today' (New-Tag 'Today' 'warn' $glyph.clock) (Get-Plural $S.Tasks.DueToday 'task due today' 'tasks due today') '' '/tasks?view=list&scope=due-today' "$($S.Tasks.DueToday) today" '' '' $S.Tasks.DueToday
   }
   if ($S.Triage.Lessons) {
-    $needs += New-Need 'review' (New-Tag 'Review' 'warn' $glyph.ring) (Get-Plural $S.Triage.Lessons 'lesson to review' 'lessons to review') '' '/review' "$($S.Triage.Lessons) to review" '' '' $S.Triage.Lessons
+    $needs += New-Need 'review' (New-Tag 'Review' 'warn' $glyph.ring) (Get-Plural $S.Triage.Lessons 'lesson to review' 'lessons to review') '' '/library/lessons?tab=queue' "$($S.Triage.Lessons) to review" '' '' $S.Triage.Lessons
   }
   $m.Needs = @($needs | Select-Object -First $maxRows)
   $m.More = [Math]::Max(0, $needs.Count - $maxRows)
