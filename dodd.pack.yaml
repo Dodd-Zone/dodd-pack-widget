@@ -1,6 +1,6 @@
 schema: dodd.pack/1
 id: widget
-version: 0.4.5
+version: 0.4.6
 label: Health Widget
 description: An optional always-on-top Windows widget that shows what needs you in a Dodd workspace without opening the dashboard. It starts with the dashboard, opens the right page in one click, and writes only through Quick capture.
 packApi: 1
@@ -8,7 +8,7 @@ packApi: 1
 platforms: [win32]
 # Tested on core 0.60.0, a core 0.61 development build and 0.63.0.
 host:
-  core: ">=0.60.0 <0.66.0"
+  core: ">=0.60.0 <0.67.0"
 requires:
   capabilities: []
 contributions:
