@@ -1,10 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/assets/banner-phone-dark.svg">
-  <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-light.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img src="docs/assets/banner-light.svg" width="100%" alt="Dōdd Health Widget pack. See what needs your attention from the Windows desktop.">
+  <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd Health Widget pack. See what needs your attention from the Windows desktop.">
 </picture>
 
 <p>
@@ -107,10 +105,7 @@ core runs `stop.ps1` without it, so the `DODD_HOME` of the update decides.
 
 ## How it plugs in
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pack-dark.png">
-  <img src="docs/assets/pack-light.png" width="100%" alt="Health Widget pack: dodd packs install widget --yes, the core's gate, then its one contribution: health-widget, a Windows-only startup → the always-on-top bar and card, which read the local dashboard.">
-</picture>
+<img src="docs/assets/pack-dark.png" width="100%" alt="Health Widget pack: dodd packs install widget --yes, the core's gate, then its one contribution: health-widget, a Windows-only startup → the always-on-top bar and card, which read the local dashboard.">
 
 The pack's one contribution is a `startup`: the dashboard runs `start.cjs` when it starts, and the
 module manifest's `stopEntry` (`stop.ps1`) is run by the core's update with the workspace's path,

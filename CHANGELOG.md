@@ -4,6 +4,15 @@ Health Widget pack (`Dodd-Zone/dodd-pack-widget`).
 
 ## Unreleased
 
+## 0.4.6 (2026-12-24)
+
+- **Changed:** Support Dodd 0.66.x — host.core is >=0.60.0 <0.67.0. The minimum core version is unchanged.
+- **Changed:** The README shows its pictures in dark only, like the app.
+
+### Upgrade notes
+
+None.
+
 ## 0.4.5 (2026-12-22)
 
 - **Changed:** Support Dodd 0.65.x — host.core is >=0.60.0 <0.66.0. The minimum core version is unchanged.
