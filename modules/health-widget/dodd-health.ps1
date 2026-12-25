@@ -206,7 +206,8 @@ function Get-JobHealth {
 
 function Get-TaskCounts {
   param($Json)
-  $today = (Get-Date).ToString('yyyy-MM-dd')
+  # Not in the user's calendar: in Thailand the year is 2569, and every task would be overdue.
+  $today = (Get-Date).ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
   $overdue = 0
   $dueToday = 0
   foreach ($t in @($Json.tasks)) {
@@ -1224,7 +1225,7 @@ function New-Layout {
         # Drawn only while saving (the text box is hidden then) and in renders.
         $py = $y + 8
         foreach ($line in @(($CaptureState.Preview -split "`r?`n") | Select-Object -First 3)) {
-          [void]$ops.Add(@{ K = 'text'; X = $pad + 10; Y = $py; T = (Format-Fit $line $fBody ($inner - 20)); F = $fBody; C = 'muted' })
+          [void]$ops.Add(@{ K = 'text'; X = $pad + 10; Y = $py; T = (Format-Fit $line.Substring(0, [Math]::Min(200, $line.Length)) $fBody ($inner - 20)); F = $fBody; C = 'muted' })
           $py += 18
         }
       }
@@ -1438,7 +1439,9 @@ function New-CaptureBox {
   $box.ForeColor = $col.text
   # A control is not drawn through the scale transform: its font is sized in device pixels.
   $box.Font = New-Object System.Drawing.Font($fBody.FontFamily, [single]($fBody.Size * $uiScale), $fBody.Style, [System.Drawing.GraphicsUnit]::Pixel)
-  $box.MaxLength = 2000
+  # No limit here: the box would cut a longer paste without a word. The dashboard refuses a note
+  # that is too long, says so, and the text stays in the box.
+  $box.MaxLength = 0
   return $box
 }
 
