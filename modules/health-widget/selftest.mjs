@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Self-test for the health widget's logic (ops/widget/dodd-health.ps1 -Probe): a stub
+// Self-test for the health widget's logic (dodd-health.ps1 -Probe): a stub
 // dashboard on a free port, a scratch workspace, and the probe's text for each state.
 // The window itself is not drawn. Windows only (PowerShell 5.1); elsewhere it skips.
 //
-//   node ops/widget/selftest.mjs
+//   node modules/health-widget/selftest.mjs [part 1-4]
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,6 +21,18 @@ const run = promisify(execFile);
 if (process.platform !== 'win32') {
   console.log('widget selftest: skipped (Windows only)');
   process.exit(0);
+}
+
+// Four parts side by side, each a process with its own stub dashboard and scratch workspace: almost
+// all of the time goes into starting PowerShell.
+const part = Number(process.argv[2] ?? 0);
+if (!part) {
+  const codes = await Promise.all([1, 2, 3, 4].map((n) => new Promise((resolve) => {
+    spawn(process.execPath, [fileURLToPath(import.meta.url), String(n)], { stdio: 'inherit', windowsHide: true }).on('close', resolve);
+  })));
+  const failed = codes.flatMap((code, i) => (code === 0 ? [] : [i + 1]));
+  console.log(failed.length ? `widget selftest: part ${failed.join(', ')} failed` : 'widget selftest: ok');
+  process.exit(failed.length ? 1 : 0);
 }
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dodd-health.ps1');
@@ -85,516 +97,528 @@ const probe = async (extra = [], env = {}) => {
   });
   return stdout;
 };
-// The inbox page: its own page from core 0.52, the Tasks page before (the core under test decides).
 const coreRoot = process.env.DODD_CORE_ROOT;
 const coreVersion = coreRoot ? JSON.parse(fs.readFileSync(path.join(coreRoot, 'package.json'), 'utf8')).version : null;
-const inboxPage = coreVersion && /^0\.(\d+)\./.test(coreVersion) && Number(coreVersion.split('.')[1]) < 52 ? '/tasks' : '/inbox';
 const esc = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 
+// A second stub dashboard, and the folder of another workspace.
+const otherWs = path.join(scratch, 'other-ws');
+fs.mkdirSync(otherWs);
+const serve = async (body) => {
+  const srv = http.createServer((req, res) => {
+    const reply = body[req.url];
+    res.writeHead(reply ? 200 : 404, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(reply ?? { error: 'no' }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return srv;
+};
+const urlOf = (srv) => `http://127.0.0.1:${srv.address().port}`;
+
+let out;
 try {
-  // 1. Healthy dashboard: the scheduler's own rules. One enabled scheduler job fails (streak 3);
-  // a disabled one and one another scheduler manages are ignored.
-  let out = await probe(['-ApiUrl', api]);
-  // The bar names the failing job; every row opens the page for it.
-  assert.match(out, /status: Up \[ok\]/);
-  assert.match(out, /pill: 8 need you \| Failed \[bad\] \| CI Sync \u00b7 3 failed runs \| 2 questions \| 1 overdue \| 1 today \| 3 to review\r?\n/);
-  assert.match(out, /need job: Failed \[bad\] CI Sync \(3 failed runs\), opens \/system\?job=ci-sync\r?\n/);
-  assert.doesNotMatch(out, /Off Job|Other Scheduler Job/);
-  assert.match(out, /need question: Question \[warn\] Ship the widget redesign\?, opens \/\r?\n/);
-  assert.match(out, /need question: Question \[warn\] Archive the old frames\?, opens \/\r?\n/);
-  assert.match(out, /need overdue: Late \[warn\] 1 task overdue, opens \/tasks\?view=list&scope=overdue\r?\n/);
-  assert.match(out, /need today: Today \[warn\] 1 task due today, opens \/tasks\?view=list&scope=due-today\r?\n/);
-  assert.match(out, /need review: Review \[warn\] 3 lessons to review, opens \/library\/lessons\?tab=queue\r?\n/);
-  assert.match(out, new RegExp(`fact: Inbox 1, opens ${esc(inboxPage)}\\r?\\n`));
-  assert.match(out, /fact: Unread 3, opens \/library\?view=reading/);
-  assert.match(out, /actions: capture, open/);
-  assert.doesNotMatch(out, /partial:|need release/);
-  // Rows keep the order of urgency: failing jobs, questions, late tasks, due today, review.
-  const order = [...out.matchAll(/^need (\S+):/gm)].map((m) => m[1]);
-  assert.deepEqual(order, ['job', 'question', 'question', 'overdue', 'today', 'review']);
-  console.log('widget selftest: healthy dashboard ok');
-
-  // 2. Muting a job leaves it out and says so.
-  const settings = path.join(scratch, 'settings.json');
-  fs.writeFileSync(settings, JSON.stringify({ muted: ['ci-sync'] }));
-  out = await probe(['-ApiUrl', api, '-SettingsFile', settings]);
-  assert.doesNotMatch(out, /need job/);
-  assert.match(out, /pill: 7 need you \| Question \[warn\] \| Ship the widget redesign\? \| \+1 question/);
-  assert.match(out, /fact: Muted 1, opens \/system/);
-  console.log('widget selftest: muted job ok');
-
-  // 3. A dashboard that does not answer reads down, and only the Dashboard row is clickable.
-  out = await probe(['-ApiUrl', 'http://127.0.0.1:9']);
-  assert.match(out, /status: Down \[bad\]/);
-  assert.match(out, /pill: Down \[bad\] \| not answering 127\.0\.0\.1:9/);
-  assert.match(out, /hint: Not answering at 127\.0\.0\.1:9\./);
-  assert.match(out, /hint: Start it with start\.bat in the workspace\./);
-  assert.match(out, /actions: retry\r?\n/);
-  assert.doesNotMatch(out, /need |fact: /);
-  // With the workspace's start.bat: its path, and a button that copies the command.
-  fs.writeFileSync(path.join(ws, 'start.bat'), '@echo off\r\n');
-  out = await probe(['-ApiUrl', 'http://127.0.0.1:9']);
-  assert.match(out, new RegExp(`hint: Start it: ${esc(path.join(ws, 'start.bat'))}`));
-  assert.match(out, /actions: copy-start, retry/);
-  fs.rmSync(path.join(ws, 'start.bat'));
-  console.log('widget selftest: dashboard down ok');
-
-  // 4. The address the links open: -OpenUrl, DASHBOARD_PUBLIC_URL (environment, then the
-  // workspace .env), DODD_URL, the workspace open.bat, then the API address.
-  const open = async (extra = [], env = {}) => (await probe(['-ApiUrl', api, ...extra], env)).match(/open=(\S+) \(from ([^)]*)\)/);
-  assert.deepEqual((await open()).slice(1), [api, 'fallback: no DASHBOARD_PUBLIC_URL, DODD_URL or open.bat default']);
-  fs.writeFileSync(path.join(ws, 'open.bat'), '@echo off\r\nREM set DODD_URL=http://localhost:1 to go without\r\nif not defined DODD_URL set "DODD_URL=https://dash.example.test/"\r\n');
-  assert.deepEqual((await open()).slice(1), ['https://dash.example.test', `open.bat in ${ws}`]);
-  assert.equal((await open([], { DODD_URL: 'https://env.example.test/' }))[1], 'https://env.example.test');
-  fs.writeFileSync(path.join(ws, '.env'), 'OTHER=1\nDASHBOARD_PUBLIC_URL="https://public.example.test/"\n');
-  assert.deepEqual((await open()).slice(1), ['https://public.example.test', 'DASHBOARD_PUBLIC_URL in the workspace .env']);
-  assert.equal((await open([], { DASHBOARD_PUBLIC_URL: 'https://publicenv.example.test' }))[1], 'https://publicenv.example.test');
-  assert.equal((await open(['-OpenUrl', 'https://explicit.example.test/']))[1], 'https://explicit.example.test');
-  console.log('widget selftest: open address order ok');
-
-  // 5. A failed update shows for 24 hours, unless a later CLI upgrade verified the
-  // installed code (ops/scripts/update-status.mjs applies the rule Dodd status uses):
-  // then it is history. A receipt for other code, or no node to ask, keeps it showing.
-  const core = process.env.DODD_CORE_ROOT;
-  assert.ok(core, 'Set DODD_CORE_ROOT to the installed checkout.');
-  const updates = path.join(ws, '.dodd', 'updates');
-  fs.mkdirSync(updates, { recursive: true });
-  fs.writeFileSync(path.join(updates, 'status.json'), JSON.stringify({ state: 'failed', at: new Date(Date.now() - 3600_000).toISOString(), error: 'doctor exited 1' }));
-  const failedNote = /need update: Failed \[bad\] Last update failed, opens \/status/;
-  const withNode = (node = process.execPath) => probe(['-ApiUrl', api, '-Node', node]);
-  assert.match(await withNode(), failedNote);
-  const { installedRevision } = await import(pathToFileURL(path.join(core, 'ops/scripts/lib/update-receipts.mjs')).href);
-  const installed = installedRevision(core);
-  const receipt = (after) => {
-    const at = new Date().toISOString();
-    return { schema: 1, source: 'cli', state: 'up-to-date', startedAt: at, at, parentAttempt: null, before: [installed], after, log: path.join(updates, 'cli.log'), error: null };
-  };
-  fs.writeFileSync(path.join(updates, 'cli-status.json'), JSON.stringify(receipt([installed])));
-  assert.doesNotMatch(await withNode(), failedNote);
-  fs.writeFileSync(path.join(updates, 'cli-status.json'), JSON.stringify(receipt([{ ...installed, revision: 'another-revision' }])));
-  assert.match(await withNode(), failedNote);
-  fs.writeFileSync(path.join(updates, 'cli-status.json'), JSON.stringify(receipt([installed])));
-  assert.match(await withNode(path.join(scratch, 'no-node.exe')), failedNote);
-  console.log('widget selftest: superseded update ok');
-
-  // 6. stop.ps1 stops only its own workspace's widget. Stand-in widgets (a sleeping
-  // dodd-health.ps1 in the scratch folder) for two workspaces and one without -Workspace;
-  // a real widget elsewhere on the machine never matches the scratch workspaces.
-  const fakeDir = path.join(scratch, 'fake');
-  fs.mkdirSync(fakeDir);
-  const fake = path.join(fakeDir, 'dodd-health.ps1');
-  fs.writeFileSync(fake, 'param([string]$Workspace = "", [string]$ApiUrl = "", [string]$CoreRoot = "", [string]$Node = "")\r\nStart-Sleep -Seconds 120\r\n');
-  const wsA = path.join(scratch, 'ws a');
-  const wsB = path.join(scratch, 'wsB');
-  const ps = (args, verbatim = false) => spawn('powershell.exe', args, { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: verbatim });
-  const wsC = path.join(scratch, 'wsC');
-  const widgets = {
-    // Quoted the way the dashboard's start.cjs quotes it (this path has a space).
-    a: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, '-Workspace', `"${wsA}"`], true),
-    b: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake, '-Workspace', wsB]),
-    c: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, `-Workspace:"${wsC}"`], true),
-    // start.cmd . from the scratch folder: relative, so its workspace cannot be read back.
-    rel: spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake, '-Workspace', '.'], { cwd: scratch, stdio: 'ignore', windowsHide: true }),
-    none: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake]),
-  };
-  const alive = (child) => { try { process.kill(child.pid, 0); return true; } catch { return false; } };
-  const pause = () => new Promise((r) => setTimeout(r, 500));
-  try {
-    await new Promise((r) => setTimeout(r, 1500));
-    const stopScript = path.join(path.dirname(SCRIPT), 'stop.ps1');
-    const stop = async (args, opts = {}) => (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stopScript, ...args], { encoding: 'utf8', ...opts })).stdout;
-    let out = await stop(['-Workspace', wsA]);
-    assert.match(out, /stopped 1 widget process\(es\) for workspace /);
-    assert.match(out, /left \d+ widget\(s\) started without an absolute -Workspace/);
-    await pause();
-    assert.equal(alive(widgets.a), false, 'the workspace A widget is stopped');
-    for (const k of ['b', 'c', 'rel', 'none']) assert.equal(alive(widgets[k]), true, `widget ${k} keeps running`);
-    // An explicit empty -Workspace stops nothing (it must not fall back to every widget).
-    await assert.rejects(stop(['-Workspace', '']), {
-      code: 1,
-      stderr: /-Workspace\s+is\s+empty;\s+nothing\s+stopped/,
-    });
-    await pause();
-    for (const k of ['b', 'c', 'rel', 'none']) assert.equal(alive(widgets[k]), true, `widget ${k} survives an empty -Workspace`);
-    // What restart.cmd "C:\ws\" used to hand over: the escaped quote ends up in the value.
-    out = await stop(['-Workspace', `${wsB}"`]);
-    assert.match(out, /stopped 1 widget process\(es\)/);
-    await pause();
-    assert.equal(alive(widgets.b), false, 'a stray quote still names workspace B');
-    // -Workspace:"path" on the widget's command line, a trailing backslash on the stop's.
-    out = await stop(['-Workspace', `${wsC}\\`]);
-    assert.match(out, /stopped 1 widget process\(es\)/);
-    await pause();
-    assert.equal(alive(widgets.c), false, 'the -Workspace: form is matched');
-    // Run from the folder the relative widget started in: still not matched.
-    out = await stop(['-Workspace', scratch], { cwd: scratch });
-    assert.match(out, /stopped 0 widget process\(es\)/);
-    await pause();
-    assert.equal(alive(widgets.rel), true, 'a relative -Workspace is never matched');
-    assert.equal(alive(widgets.none), true);
-  } finally {
-    // Wait for each to exit: the relative one holds the scratch folder as its directory.
-    await Promise.all(Object.values(widgets).map((child) => (child.exitCode !== null || child.signalCode !== null)
-      ? null : new Promise((r) => { child.once('exit', r); child.kill(); })));
-  }
-  console.log('widget selftest: workspace-scoped stop ok');
-
-  // 7. restart.cmd hands stop.ps1 and start.cmd a clean workspace, and works without one.
-  // A copy runs beside stubs that only record their arguments, so no widget starts or stops.
-  const rdir = path.join(scratch, 'restart stub (x86)');
-  fs.mkdirSync(rdir);
-  fs.copyFileSync(path.join(path.dirname(SCRIPT), 'restart.cmd'), path.join(rdir, 'restart.cmd'));
-  const log = path.join(scratch, 'restart.log');
-  fs.writeFileSync(path.join(rdir, 'stop.ps1'), 'param([string]$Workspace = "<none>")\r\nAdd-Content -LiteralPath $env:STUB_LOG -Value "stop:$Workspace"\r\n');
-  fs.writeFileSync(path.join(rdir, 'start.cmd'), '@echo off\r\n>>"%STUB_LOG%" echo start:%~1\r\n');
-  const restart = async (argText) => {
-    fs.rmSync(log, { force: true });
-    await run('cmd.exe', ['/d', '/s', '/c', `""${path.join(rdir, 'restart.cmd')}"${argText}"`], { windowsVerbatimArguments: true, env: { ...process.env, STUB_LOG: log } });
-    return fs.readFileSync(log, 'utf8').trim().split(/\r?\n/);
-  };
-  assert.deepEqual(await restart(''), ['stop:<none>', 'start:'], 'no argument: both run, without a workspace');
-  assert.deepEqual(await restart(' ""'), ['stop:<none>', 'start:'], 'an empty argument counts as none');
-  assert.deepEqual(await restart(' "C:\\ws\\"'), ['stop:C:\\ws', 'start:C:\\ws'], 'a trailing backslash is dropped');
-  assert.deepEqual(await restart(' "C:\\Program Files (x86)\\my ws"'), ['stop:C:\\Program Files (x86)\\my ws', 'start:C:\\Program Files (x86)\\my ws']);
-  assert.deepEqual(await restart(' "C:\\"'), ['stop:C:', 'start:C:'], 'a drive root reaches stop.ps1 as C:, which it reads as C:\\');
-  console.log('widget selftest: restart arguments ok');
-
-  // 8. The dashboard's start plan binds the widget to its exact workspace and port, or skips
-  // with a reason; it is never started for a port it cannot be given.
-  const require = createRequire(import.meta.url);
-  const { widgetPlan } = require('./start.cjs');
-  const base = { platform: 'win32', env: {}, coreRoot: 'C:\\core', workspace: ws, moduleRoot: path.dirname(SCRIPT), node: 'C:\\node.exe' };
-  const cmdOf = (plan) => plan.args[plan.args.length - 1];
-  assert.equal(widgetPlan({ ...base, platform: 'linux', port: 41000 }), null, 'Windows only');
-  assert.equal(widgetPlan({ ...base, env: { DODD_WIDGET: '0' }, port: 41000 }), null, 'DODD_WIDGET=0 suppresses');
-  const stock = cmdOf(widgetPlan({ ...base, port: 38472 }));
-  assert.match(stock, new RegExp(`-Workspace "${ws.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}" -ApiUrl "http://127\\.0\\.0\\.1:38472" -CoreRoot`));
-  assert.doesNotMatch(stock, /-OpenUrl/, 'the default port keeps the configured links');
-  const custom = cmdOf(widgetPlan({ ...base, port: 41234 }));
-  assert.match(custom, /-ApiUrl "http:\/\/127\.0\.0\.1:41234" -OpenUrl "http:\/\/127\.0\.0\.1:41234" -CoreRoot/);
-  for (const bad of [0, 65536, 1.5, Number.NaN, '41234', undefined]) {
-    assert.match(widgetPlan({ ...base, port: bad }).skip, /not a valid port/, `port ${String(bad)} is skipped`);
-  }
-  assert.match(widgetPlan({ ...base, workspace: 'relative\\ws', port: 41234 }).skip, /not an absolute path/);
-  assert.match(widgetPlan({ ...base, workspace: undefined, port: 41234 }).skip, /not an absolute path/);
-  assert.throws(() => widgetPlan({ ...base, workspace: 'C:\\a"b', port: 41234 }), /quotes, percent signs or newlines/);
-  console.log('widget selftest: start plan binds the exact port ok');
-
-  // 9. One widget per workspace and address. The identity names the single-instance lock, so
-  // two workspaces, or one workspace on two ports, do not block each other; a widget of the
-  // same workspace on another address is stale and is stopped, and nothing else is.
-  const bind = async (args) => (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Bind', ...args], { encoding: 'utf8' })).stdout;
-  const identity = async (workspace, apiUrl) => (await bind(['-Workspace', workspace, '-ApiUrl', apiUrl])).match(/bind: workspace=(.*) api=(.*) mutex=(\S+)/);
-  const a1 = await identity(wsA, 'http://127.0.0.1:41001');
-  // The binding names the folder by its full path, so compare with the real path of the parent: a
-  // runner's temp folder can be an 8.3 short name (the folder itself does not exist).
-  assert.equal(a1[1], path.join(fs.realpathSync.native(path.dirname(wsA)), path.basename(wsA)).toLowerCase());
-  assert.equal(a1[2], 'http://127.0.0.1:41001');
-  assert.match(a1[3], /^Local\\DoddHealthWidget-[0-9a-f]{16}$/);
-  assert.equal((await identity(wsA + '\\', 'HTTP://127.0.0.1:41001/'))[3], a1[3], 'the same binding names the same lock');
-  assert.notEqual((await identity(wsA, 'http://127.0.0.1:41002'))[3], a1[3], 'another port, another lock');
-  assert.notEqual((await identity(wsB, 'http://127.0.0.1:41001'))[3], a1[3], 'another workspace, another lock');
-  assert.match(await bind([]), /mutex=Local\\DoddHealthWidget\r?\n/, 'no workspace keeps the machine-wide lock');
-  const bound = (workspace, apiUrl) => ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, '-Workspace', `"${workspace}"`, ...(apiUrl ? ['-ApiUrl', `"${apiUrl}"`] : [])], true);
-  const stale = {
-    old: bound(wsA, 'http://127.0.0.1:41001'),
-    same: bound(wsA, 'http://127.0.0.1:41002'),
-    unbound: bound(wsA, ''),
-    other: bound(wsB, 'http://127.0.0.1:41001'),
-    none: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake]),
-  };
-  try {
-    await new Promise((r) => setTimeout(r, 1500));
-    const out = await bind(['-Workspace', wsA, '-ApiUrl', 'http://127.0.0.1:41002']);
-    assert.match(out, /replaced 1 stale widget\(s\)/);
-    await pause();
-    assert.equal(alive(stale.old), false, 'the widget on the old port is stopped');
-    for (const k of ['same', 'unbound', 'other', 'none']) assert.equal(alive(stale[k]), true, `widget ${k} keeps running`);
-    // A hand start (start.cmd <workspace>) passes no -ApiUrl: it replaces nobody, even though its default
-    // address differs from the dashboard's widget of the same workspace (here the 'same' stand-in).
-    const hand = await bind(['-Workspace', wsA]);
-    assert.match(hand, /replaced 0 stale widget\(s\)/);
-    await pause();
-    for (const k of ['old', 'same', 'unbound', 'other', 'none']) {
-      if (k === 'old') continue; // already stopped above
-      assert.equal(alive(stale[k]), true, `widget ${k} survives a hand start without -ApiUrl`);
-    }
-  } finally {
-    await Promise.all(Object.values(stale).map((child) => (child.exitCode !== null || child.signalCode !== null)
-      ? null : new Promise((r) => { child.once('exit', r); child.kill(); })));
-  }
-  console.log('widget selftest: one widget per workspace and address ok');
-
-  // 10. The widget shows only its own workspace's dashboard. A port that another workspace's dashboard
-  // (or something else) now answers on shows "other workspace": no data, no links. A second name of the
-  // same folder (a junction) is the same workspace.
-  const otherWs = path.join(scratch, 'other-ws');
-  fs.mkdirSync(otherWs);
-  const serve = async (body) => {
-    const srv = http.createServer((req, res) => {
-      const reply = body[req.url];
-      res.writeHead(reply ? 200 : 404, { 'content-type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify(reply ?? { error: 'no' }));
-    });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-    return srv;
-  };
-  const urlOf = (srv) => `http://127.0.0.1:${srv.address().port}`;
-  const foreignJobs = [job('b-only', 'B Only Job', st({ consecutiveFailures: 2, lastRun: { status: 'failed' } }), 1)];
-  const foreign = await serve({ ...answers, '/api/jobs': foreignJobs, '/api/workspace-config': { path: path.join(otherWs, 'dodd.config.yaml'), error: null } });
-  const unnamed = await serve({ ...answers, '/api/workspace-config': undefined });
-  const failing = http.createServer((req, res) => { res.writeHead(req.url === '/api/workspace-config' ? 500 : 200, { 'content-type': 'application/json' }); res.end(JSON.stringify(req.url === '/api/workspace-config' ? { error: 'boom' } : (answers[req.url] ?? {}))); });
-  await new Promise((r) => failing.listen(0, '127.0.0.1', r));
-  const pathless = await serve({ ...answers, '/api/workspace-config': { error: null } });
-  const link = path.join(scratch, 'ws-link');
-  fs.symlinkSync(ws, link, 'junction');
-  try {
-    let out = await probe(['-ApiUrl', urlOf(foreign)]);
-    assert.match(out, /status: Other workspace \[bad\]/);
-    assert.match(out, /serves another workspace/);
-    assert.match(out, /actions: retry\r?\n/);
-    assert.doesNotMatch(out, /B Only Job|need |fact: |status: Up/);
-    // No usable answer from /api/workspace-config (a 404, an error, no path) fails closed too, but is not
-    // claimed to be another workspace: amber "workspace unconfirmed", no data, no links.
-    for (const [label, srv] of [['404', unnamed], ['500', failing], ['no path', pathless]]) {
-      out = await probe(['-ApiUrl', urlOf(srv)]);
-      assert.match(out, /status: Unconfirmed \[warn\]/, `${label}: unconfirmed`);
-      assert.match(out, /Could not confirm which workspace answers/, `${label}: says so`);
-      assert.doesNotMatch(out, /serves another workspace|CI Sync|status: Up|need |fact: /, `${label}: no claim, no data and no links`);
-    }
+  if (part === 1) {
+    // 1. Healthy dashboard: the scheduler's own rules. One enabled scheduler job fails (streak 3);
+    // a disabled one and one another scheduler manages are ignored.
     out = await probe(['-ApiUrl', api]);
-    assert.match(out, /status: Up \[ok\]/, 'the right workspace still reads');
-    // The same folder under another name is the same workspace (config path real, -Workspace a junction, and back).
-    const viaLink = async (workspace, apiUrl) => (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Probe', '-Workspace', workspace, '-ApiUrl', apiUrl], { encoding: 'utf8', env: { ...process.env, DODD_HOME: '' } })).stdout;
-    assert.match(await viaLink(link, api), /status: Up \[ok\]/, 'a junction to the workspace is the same workspace');
-    const viaLinkConfig = await serve({ ...answers, '/api/workspace-config': { path: path.join(link, 'dodd.config.yaml'), error: null } });
-    try { assert.match(await viaLink(ws, urlOf(viaLinkConfig)), /status: Up \[ok\]/, 'a dashboard that names the workspace by a junction is the same workspace'); } finally { viaLinkConfig.close(); }
-  } finally {
-    fs.rmdirSync(link);
-    for (const srv of [foreign, unnamed, failing, pathless]) { srv.closeAllConnections(); srv.close(); }
+    // The bar names the failing job; every row opens the page for it.
+    assert.match(out, /status: Up \[ok\]/);
+    assert.match(out, /pill: 8 need you \| Failed \[bad\] \| CI Sync \u00b7 3 failed runs \| 2 questions \| 1 overdue \| 1 today \| 3 to review\r?\n/);
+    assert.match(out, /need job: Failed \[bad\] CI Sync \(3 failed runs\), opens \/system\?job=ci-sync\r?\n/);
+    assert.doesNotMatch(out, /Off Job|Other Scheduler Job/);
+    assert.match(out, /need question: Question \[warn\] Ship the widget redesign\?, opens \/\r?\n/);
+    assert.match(out, /need question: Question \[warn\] Archive the old frames\?, opens \/\r?\n/);
+    assert.match(out, /need overdue: Late \[warn\] 1 task overdue, opens \/tasks\?view=list&scope=overdue\r?\n/);
+    assert.match(out, /need today: Today \[warn\] 1 task due today, opens \/tasks\?view=list&scope=due-today\r?\n/);
+    assert.match(out, /need review: Review \[warn\] 3 lessons to review, opens \/library\/lessons\?tab=queue\r?\n/);
+    assert.match(out, /fact: Inbox 1, opens \/inbox\r?\n/);
+    assert.match(out, /fact: Unread 3, opens \/library\?view=reading/);
+    assert.match(out, /actions: capture, open/);
+    assert.doesNotMatch(out, /partial:|need release/);
+    // Rows keep the order of urgency: failing jobs, questions, late tasks, due today, review.
+    const order = [...out.matchAll(/^need (\S+):/gm)].map((m) => m[1]);
+    assert.deepEqual(order, ['job', 'question', 'question', 'overdue', 'today', 'review']);
+    console.log('widget selftest: healthy dashboard ok');
+
+    // Due dates are counted in the common calendar, not in the one of the user's region.
+    for (const culture of ['th-TH', 'ar-SA', 'fa-IR']) {
+      const command = `[System.Threading.Thread]::CurrentThread.CurrentCulture = '${culture}'; & '${SCRIPT.replaceAll("'", "''")}' -Probe -Workspace '${ws.replaceAll("'", "''")}' -ApiUrl '${api}'`;
+      const { stdout } = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { encoding: 'utf8' });
+      assert.match(stdout, /need overdue: Late \[warn\] 1 task overdue/, culture);
+      assert.match(stdout, /need today: Today \[warn\] 1 task due today/, culture);
+    }
+
+    // 2. Muting a job leaves it out and says so.
+    const settings = path.join(scratch, 'settings.json');
+    fs.writeFileSync(settings, JSON.stringify({ muted: ['ci-sync'] }));
+    out = await probe(['-ApiUrl', api, '-SettingsFile', settings]);
+    assert.doesNotMatch(out, /need job/);
+    assert.match(out, /pill: 7 need you \| Question \[warn\] \| Ship the widget redesign\? \| \+1 question/);
+    assert.match(out, /fact: Muted 1, opens \/system/);
+    console.log('widget selftest: muted job ok');
+
+    // 3. A dashboard that does not answer reads down, and only the Dashboard row is clickable.
+    out = await probe(['-ApiUrl', 'http://127.0.0.1:9']);
+    assert.match(out, /status: Down \[bad\]/);
+    assert.match(out, /pill: Down \[bad\] \| not answering 127\.0\.0\.1:9/);
+    assert.match(out, /hint: Not answering at 127\.0\.0\.1:9\./);
+    assert.match(out, /hint: Start it with start\.bat in the workspace\./);
+    assert.match(out, /actions: retry\r?\n/);
+    assert.doesNotMatch(out, /need |fact: /);
+    // With the workspace's start.bat: its path, and a button that copies the command.
+    fs.writeFileSync(path.join(ws, 'start.bat'), '@echo off\r\n');
+    out = await probe(['-ApiUrl', 'http://127.0.0.1:9']);
+    assert.match(out, new RegExp(`hint: Start it: ${esc(path.join(ws, 'start.bat'))}`));
+    assert.match(out, /actions: copy-start, retry/);
+    fs.rmSync(path.join(ws, 'start.bat'));
+    console.log('widget selftest: dashboard down ok');
+
+    // 4. The address the links open: -OpenUrl, DASHBOARD_PUBLIC_URL (environment, then the
+    // workspace .env), DODD_URL, the workspace open.bat, then the API address.
+    const open = async (extra = [], env = {}) => (await probe(['-ApiUrl', api, ...extra], env)).match(/open=(\S+) \(from ([^)]*)\)/);
+    assert.deepEqual((await open()).slice(1), [api, 'fallback: no DASHBOARD_PUBLIC_URL, DODD_URL or open.bat default']);
+    fs.writeFileSync(path.join(ws, 'open.bat'), '@echo off\r\nREM set DODD_URL=http://localhost:1 to go without\r\nif not defined DODD_URL set "DODD_URL=https://dash.example.test/"\r\n');
+    assert.deepEqual((await open()).slice(1), ['https://dash.example.test', `open.bat in ${ws}`]);
+    assert.equal((await open([], { DODD_URL: 'https://env.example.test/' }))[1], 'https://env.example.test');
+    fs.writeFileSync(path.join(ws, '.env'), 'OTHER=1\nDASHBOARD_PUBLIC_URL="https://public.example.test/"\n');
+    assert.deepEqual((await open()).slice(1), ['https://public.example.test', 'DASHBOARD_PUBLIC_URL in the workspace .env']);
+    assert.equal((await open([], { DASHBOARD_PUBLIC_URL: 'https://publicenv.example.test' }))[1], 'https://publicenv.example.test');
+    assert.equal((await open(['-OpenUrl', 'https://explicit.example.test/']))[1], 'https://explicit.example.test');
+    console.log('widget selftest: open address order ok');
+
+    // 5. A failed update shows for 24 hours, unless a later CLI upgrade verified the
+    // installed code (ops/scripts/update-status.mjs applies the rule Dodd status uses):
+    // then it is history. A receipt for other code, or no node to ask, keeps it showing.
+    const core = process.env.DODD_CORE_ROOT;
+    assert.ok(core, 'Set DODD_CORE_ROOT to the installed checkout.');
+    const updates = path.join(ws, '.dodd', 'updates');
+    fs.mkdirSync(updates, { recursive: true });
+    fs.writeFileSync(path.join(updates, 'status.json'), JSON.stringify({ state: 'failed', at: new Date(Date.now() - 3600_000).toISOString(), error: 'doctor exited 1' }));
+    const failedNote = /need update: Failed \[bad\] Last update failed, opens \/status/;
+    const withNode = (node = process.execPath) => probe(['-ApiUrl', api, '-Node', node]);
+    assert.match(await withNode(), failedNote);
+    const { installedRevision } = await import(pathToFileURL(path.join(core, 'ops/scripts/lib/update-receipts.mjs')).href);
+    const installed = installedRevision(core);
+    const receipt = (after) => {
+      const at = new Date().toISOString();
+      return { schema: 1, source: 'cli', state: 'up-to-date', startedAt: at, at, parentAttempt: null, before: [installed], after, log: path.join(updates, 'cli.log'), error: null };
+    };
+    fs.writeFileSync(path.join(updates, 'cli-status.json'), JSON.stringify(receipt([installed])));
+    assert.doesNotMatch(await withNode(), failedNote);
+    fs.writeFileSync(path.join(updates, 'cli-status.json'), JSON.stringify(receipt([{ ...installed, revision: 'another-revision' }])));
+    assert.match(await withNode(), failedNote);
+    fs.writeFileSync(path.join(updates, 'cli-status.json'), JSON.stringify(receipt([installed])));
+    assert.match(await withNode(path.join(scratch, 'no-node.exe')), failedNote);
+    console.log('widget selftest: superseded update ok');
   }
-  console.log('widget selftest: another workspace is not shown ok');
 
-  // 11. Replacing a widget: only one whose address no longer serves this workspace, and the dashboard's start under
-  // an older pack (no -ApiUrl, but -CoreRoot and -Node) which holds the machine-wide lock. A hand start is never replaced.
-  const ownDashboard = await serve({ ...answers, '/api/workspace-config': { path: path.join(wsA, 'dodd.config.yaml'), error: null } });
-  const target = 'http://127.0.0.1:41777';
-  const second = bound(wsA, urlOf(ownDashboard));
-  const oldPack = ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, '-Workspace', `"${wsA}"`, '-CoreRoot', '"C:\\core"', '-Node', '"C:\\node.exe"'], true);
-  const handStart = bound(wsA, '');
-  try {
-    await new Promise((r) => setTimeout(r, 1500));
-    let out = await bind(['-Workspace', wsA, '-ApiUrl', target]);
-    assert.match(out, /replaced 1 stale widget\(s\)/, 'only the older-pack start is replaced while the other address still serves this workspace');
-    await pause();
-    assert.equal(alive(oldPack), false, 'the older pack\'s start is replaced');
-    assert.equal(alive(second), true, 'a widget whose address still serves this workspace is kept');
-    assert.equal(alive(handStart), true, 'a hand start is never replaced');
-    ownDashboard.closeAllConnections();
-    await new Promise((r) => ownDashboard.close(r));
-    out = await bind(['-Workspace', wsA, '-ApiUrl', target]);
-    assert.match(out, /replaced 1 stale widget\(s\)/, 'once that address no longer serves this workspace it is stale');
-    await pause();
-    assert.equal(alive(second), false);
-    assert.equal(alive(handStart), true);
-  } finally {
-    await Promise.all([second, oldPack, handStart].map((child) => (child.exitCode !== null || child.signalCode !== null)
-      ? null : new Promise((r) => { child.once('exit', r); child.kill(); })));
-    if (ownDashboard.listening) { ownDashboard.closeAllConnections(); ownDashboard.close(); }
-  }
-  console.log('widget selftest: replacement checks the old address ok');
-
-  // 12. A release shows only while it is newer than what is installed. release-check.json is
-  // written once a day, so after an update it still lists the releases just installed: those
-  // are hidden. The installed versions come from the core's update-status.mjs (the core, and a
-  // pack behind the workspace's moduleRoots); a repo it does not know keeps the cache's own
-  // verdict, marked unverified; without node the core's own package.json still decides.
-  // A quiet dashboard, so the release rows are not pushed past the card's six rows.
-  const saved = { ...answers };
-  Object.assign(answers, { '/api/decisions': { decisions: [] }, '/api/tasks?open=1': { tasks: [] }, '/api/lessons': { pending: [] }, '/api/jobs': [job('quiet', 'Quiet Job', st({}))] });
-  const packDir = path.join(scratch, 'packs', 'dodd-pack-demo');
-  fs.mkdirSync(path.join(packDir, 'modules'), { recursive: true });
-  fs.writeFileSync(path.join(packDir, 'package.json'), JSON.stringify({ name: '@dodd/demo', version: '0.3.0' }));
-  const pgit = (...a) => execFileSync('git', ['-C', packDir, ...a], { stdio: 'ignore' });
-  pgit('init', '-q'); pgit('add', '.'); pgit('-c', 'user.name=selftest', '-c', 'user.email=selftest' + '@' + 'example.invalid', 'commit', '-qm', 'pack');
-  fs.writeFileSync(path.join(ws, 'dodd.config.yaml'), `moduleRoots:\n  - ${JSON.stringify(path.join(packDir, 'modules'))}\n`);
-  fs.rmSync(path.join(ws, '.dodd', 'updates'), { recursive: true, force: true });
-  const checkFile = path.join(ws, '.dodd', 'cache', 'updates', 'release-check.json');
-  fs.mkdirSync(path.dirname(checkFile), { recursive: true });
-  const repo = (kind, name, current, latest, newer) => ({ kind, name, current, latest, newer, rejected: [], atTag: current, fetchError: null });
-  const writeCheck = (repos, checkedAt = new Date().toISOString()) => fs.writeFileSync(checkFile, JSON.stringify({ checkedAt, repos }));
-  const next = coreVersion.replace(/^(\d+)\.(\d+)\..*$/, (_, a, b) => `${a}.${Number(b) + 1}.0`);
-  const withCore = (node = process.execPath) => probe(['-ApiUrl', api, '-CoreRoot', coreRoot, '-Node', node]);
-  // Written before the last update: core 0.0.1 and demo 0.2.2 "waiting" while newer ones run.
-  writeCheck([repo('core', 'dodd-core', '0.0.0', '0.0.1', ['0.0.1']), repo('pack', 'dodd-pack-demo', '0.2.0', '0.2.2', ['0.2.1', '0.2.2'])]);
-  out = await withCore();
-  assert.doesNotMatch(out, /need release/, 'releases already installed are not waiting');
-  out = await withCore(path.join(scratch, 'no-node.exe'));
-  assert.doesNotMatch(out, /need release: Release \[info\] Dodd core/, 'without node the core package.json still decides');
-  writeCheck([
-    repo('core', 'dodd-core', coreVersion, next, [next]),
-    repo('pack', 'dodd-pack-demo', '0.3.0', '0.4.0', ['0.4.0']),
-    repo('pack', 'dodd-pack-ghost', '0.9.0', '1.0.0', ['1.0.0']),
-    repo('pack', 'dodd-acme', '0.3.0', '0.3.0', []),
-  ]);
-  out = await withCore();
-  // Blue (info): a release is information, not a problem.
-  assert.match(out, new RegExp(`need release: Release \\[info\\] Dodd core ${esc(next)} \\(from ${esc(coreVersion)}\\), opens /status\\r?\\n`));
-  assert.match(out, /need release: Release \[info\] demo 0\.4\.0 \(from 0\.3\.0\), opens \/status\r?\n/);
-  assert.match(out, /need release: Release \[info\] ghost 1\.0\.0 \(unverified\), opens \/status\r?\n/);
-  assert.doesNotMatch(out, /acme/);
-  // An old check adds its age and keeps the "unverified" mark.
-  writeCheck([repo('pack', 'dodd-pack-demo', '0.3.0', '0.4.0', ['0.4.0']), repo('pack', 'dodd-pack-ghost', '0.9.0', '1.0.0', ['1.0.0'])], new Date(Date.now() - 5 * 86_400_000).toISOString());
-  out = await withCore();
-  assert.match(out, /need release: Release \[info\] demo 0\.4\.0 \(from 0\.3\.0 · 5d old\)/, 'an old check says how old');
-  assert.match(out, /need release: Release \[info\] ghost 1\.0\.0 \(unverified · 5d old\)/, 'and still says unverified');
-  // Semver pre-releases: a release candidate installed, its release waiting; the same candidate not.
-  fs.writeFileSync(path.join(packDir, 'package.json'), JSON.stringify({ name: '@dodd/demo', version: '0.4.0-rc.2' }));
-  writeCheck([repo('pack', 'dodd-pack-demo', '0.4.0-rc.2', '0.4.0', ['0.4.0'])]);
-  assert.match(await withCore(), /need release: Release \[info\] demo 0\.4\.0 \(from 0\.4\.0-rc\.2\)/, 'a release is newer than its candidate');
-  writeCheck([repo('pack', 'dodd-pack-demo', '0.4.0-rc.1', '0.4.0-rc.10', ['0.4.0-rc.10'])]);
-  assert.match(await withCore(), /demo 0\.4\.0-rc\.10 \(from 0\.4\.0-rc\.2\)/, 'pre-release numbers compare as numbers');
-  writeCheck([repo('pack', 'dodd-pack-demo', '0.4.0-rc.1', '0.4.0-rc.2', ['0.4.0-rc.2'])]);
-  assert.doesNotMatch(await withCore(), /need release/, 'the installed candidate is not newer than itself');
-  fs.writeFileSync(path.join(packDir, 'package.json'), JSON.stringify({ name: '@dodd/demo', version: '0.3.0' }));
-  fs.rmSync(checkFile);
-  console.log('widget selftest: releases waiting against the installed versions ok');
-
-  // 13. A source that cannot be read is named, never shown as zero or as nothing waiting.
-  answers['/api/decisions'] = 500;
-  answers['/api/tasks?open=1'] = 500;
-  out = await probe(['-ApiUrl', api]);
-  assert.match(out, /partial: decisions, tasks\r?\n/);
-  assert.doesNotMatch(out, /need question|need overdue|need today|pill: All clear/);
-  assert.match(out, /pill: Partial \[warn\] \| could not read decisions, tasks\r?\n/);
-  answers['/api/decisions'] = { decisions: [] };
-  answers['/api/tasks?open=1'] = { tasks: [] };
-  out = await probe(['-ApiUrl', api]);
-  assert.match(out, /pill: All clear \[ok\]\r?\n/);
-  assert.doesNotMatch(out, /need |partial:/);
-  // Many rows: the card shows six and counts the rest; the bar counts the other failing jobs.
-  answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
-  out = await probe(['-ApiUrl', api]);
-  assert.equal([...out.matchAll(/^need /gm)].length, 6);
-  assert.match(out, /more: Show 2 remaining items, opens \/\r?\n/);
-  assert.match(out, /pill: 8 need you \| Failed \[bad\] \| Job 0 \u00b7 8 failed runs \| \+7 failing jobs\r?\n/);
-  // A source that failed is said in the bar even when something else leads: the counts it would
-  // have added are missing, and a missing count looks like zero.
-  answers['/api/tasks?open=1'] = 500;
-  out = await probe(['-ApiUrl', api]);
-  assert.match(out, /pill: 8 need you \| Failed \[bad\] \| Job 0 \u00b7 8 failed runs \| could not read tasks \| \+7 failing jobs\r?\n/);
-  assert.match(out, /partial: tasks\r?\n/);
-  // The total is the sum of the things the bar counts, so it is never smaller than a count beside it.
-  answers['/api/jobs'] = [job('j0', 'Job 0', st({ consecutiveFailures: 2, lastRun: { status: 'failed' } }))];
-  answers['/api/decisions'] = { decisions: [{ id: 'Q-1', question: 'First?' }, { id: 'Q-2', question: 'Second?' }] };
-  answers['/api/lessons'] = { pending: [{ id: 'l1' }, { id: 'l2' }, { id: 'l3' }] };
-  answers['/api/tasks?open=1'] = { tasks: Array.from({ length: 23 }, (_, i) => ({ id: 'T' + i, due: ymd(yesterday) })) };
-  out = await probe(['-ApiUrl', api]);
-  assert.match(out, /pill: 29 need you \| Failed \[bad\] \| Job 0 \u00b7 2 failed runs \| 2 questions \| 23 overdue \| 3 to review\r?\n/, 'one job, 2 questions, 23 tasks and 3 lessons are 29');
-  for (const line of out.match(/^pill: .*$/m)[0].split(' | ')) {
-    const n = Number(line.match(/^(\d+) (?:questions?|overdue|today|to review)/)?.[1] ?? 0);
-    assert.ok(n <= 29, 'no count beside the total is larger than it');
-  }
-  Object.assign(answers, saved);
-  console.log('widget selftest: partial reads, all clear and overflow ok');
-
-  // 14. Quick capture posts one note to this workspace's dashboard, and to no other.
-  const capture = async (text, apiUrl = api) => {
+  if (part === 2) {
+    // 6. stop.ps1 stops only its own workspace's widget. Stand-in widgets (a sleeping
+    // dodd-health.ps1 in the scratch folder) for two workspaces and one without -Workspace;
+    // a real widget elsewhere on the machine never matches the scratch workspaces.
+    const fakeDir = path.join(scratch, 'fake');
+    fs.mkdirSync(fakeDir);
+    const fake = path.join(fakeDir, 'dodd-health.ps1');
+    fs.writeFileSync(fake, 'param([string]$Workspace = "", [string]$ApiUrl = "", [string]$CoreRoot = "", [string]$Node = "")\r\nStart-Sleep -Seconds 120\r\n');
+    const wsA = path.join(scratch, 'ws a');
+    const wsB = path.join(scratch, 'wsB');
+    const ps = (args, verbatim = false) => spawn('powershell.exe', args, { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: verbatim });
+    const wsC = path.join(scratch, 'wsC');
+    const widgets = {
+      // Quoted the way the dashboard's start.cjs quotes it (this path has a space).
+      a: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, '-Workspace', `"${wsA}"`], true),
+      b: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake, '-Workspace', wsB]),
+      c: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, `-Workspace:"${wsC}"`], true),
+      // start.cmd . from the scratch folder: relative, so its workspace cannot be read back.
+      rel: spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake, '-Workspace', '.'], { cwd: scratch, stdio: 'ignore', windowsHide: true }),
+      none: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake]),
+    };
+    const alive = (child) => { try { process.kill(child.pid, 0); return true; } catch { return false; } };
+    const pause = () => new Promise((r) => setTimeout(r, 500));
     try {
-      const r = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Capture', text, '-Workspace', ws, '-ApiUrl', apiUrl], { encoding: 'utf8' });
-      return { code: 0, out: r.stdout };
-    } catch (e) { return { code: e.code, out: e.stdout }; }
-  };
-  posted.length = 0;
-  let cap = await capture('Call the bank about the card');
-  assert.equal(cap.code, 0);
-  assert.match(cap.out, /captured inbox\/2026-12-14-captured\.md/);
-  assert.deepEqual(posted, [{ text: 'Call the bank about the card', source: 'widget' }]);
-  cap = await capture('reject me');
-  assert.equal(cap.code, 1);
-  assert.match(cap.out, /not captured: text is required/);
-  const elsewhere = await serve({ ...answers, '/api/workspace-config': { path: path.join(otherWs, 'dodd.config.yaml'), error: null } });
-  try {
+      await new Promise((r) => setTimeout(r, 1500));
+      const stopScript = path.join(path.dirname(SCRIPT), 'stop.ps1');
+      const stop = async (args, opts = {}) => (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stopScript, ...args], { encoding: 'utf8', ...opts })).stdout;
+      let out = await stop(['-Workspace', wsA]);
+      assert.match(out, /stopped 1 widget process\(es\) for workspace /);
+      assert.match(out, /left \d+ widget\(s\) started without an absolute -Workspace/);
+      await pause();
+      assert.equal(alive(widgets.a), false, 'the workspace A widget is stopped');
+      for (const k of ['b', 'c', 'rel', 'none']) assert.equal(alive(widgets[k]), true, `widget ${k} keeps running`);
+      // An explicit empty -Workspace stops nothing (it must not fall back to every widget).
+      await assert.rejects(stop(['-Workspace', '']), {
+        code: 1,
+        stderr: /-Workspace\s+is\s+empty;\s+nothing\s+stopped/,
+      });
+      await pause();
+      for (const k of ['b', 'c', 'rel', 'none']) assert.equal(alive(widgets[k]), true, `widget ${k} survives an empty -Workspace`);
+      // What restart.cmd "C:\ws\" used to hand over: the escaped quote ends up in the value.
+      out = await stop(['-Workspace', `${wsB}"`]);
+      assert.match(out, /stopped 1 widget process\(es\)/);
+      await pause();
+      assert.equal(alive(widgets.b), false, 'a stray quote still names workspace B');
+      // -Workspace:"path" on the widget's command line, a trailing backslash on the stop's.
+      out = await stop(['-Workspace', `${wsC}\\`]);
+      assert.match(out, /stopped 1 widget process\(es\)/);
+      await pause();
+      assert.equal(alive(widgets.c), false, 'the -Workspace: form is matched');
+      // Run from the folder the relative widget started in: still not matched.
+      out = await stop(['-Workspace', scratch], { cwd: scratch });
+      assert.match(out, /stopped 0 widget process\(es\)/);
+      await pause();
+      assert.equal(alive(widgets.rel), true, 'a relative -Workspace is never matched');
+      assert.equal(alive(widgets.none), true);
+    } finally {
+      // Wait for each to exit: the relative one holds the scratch folder as its directory.
+      await Promise.all(Object.values(widgets).map((child) => (child.exitCode !== null || child.signalCode !== null)
+        ? null : new Promise((r) => { child.once('exit', r); child.kill(); })));
+    }
+    console.log('widget selftest: workspace-scoped stop ok');
+
+    // 7. restart.cmd hands stop.ps1 and start.cmd a clean workspace, and works without one.
+    // A copy runs beside stubs that only record their arguments, so no widget starts or stops.
+    const rdir = path.join(scratch, 'restart stub (x86)');
+    fs.mkdirSync(rdir);
+    fs.copyFileSync(path.join(path.dirname(SCRIPT), 'restart.cmd'), path.join(rdir, 'restart.cmd'));
+    const log = path.join(scratch, 'restart.log');
+    fs.writeFileSync(path.join(rdir, 'stop.ps1'), 'param([string]$Workspace = "<none>")\r\nAdd-Content -LiteralPath $env:STUB_LOG -Value "stop:$Workspace"\r\n');
+    fs.writeFileSync(path.join(rdir, 'start.cmd'), '@echo off\r\n>>"%STUB_LOG%" echo start:%~1\r\n');
+    const restart = async (argText) => {
+      fs.rmSync(log, { force: true });
+      await run('cmd.exe', ['/d', '/s', '/c', `""${path.join(rdir, 'restart.cmd')}"${argText}"`], { windowsVerbatimArguments: true, env: { ...process.env, STUB_LOG: log } });
+      return fs.readFileSync(log, 'utf8').trim().split(/\r?\n/);
+    };
+    assert.deepEqual(await restart(''), ['stop:<none>', 'start:'], 'no argument: both run, without a workspace');
+    assert.deepEqual(await restart(' ""'), ['stop:<none>', 'start:'], 'an empty argument counts as none');
+    assert.deepEqual(await restart(' "C:\\ws\\"'), ['stop:C:\\ws', 'start:C:\\ws'], 'a trailing backslash is dropped');
+    assert.deepEqual(await restart(' "C:\\Program Files (x86)\\my ws"'), ['stop:C:\\Program Files (x86)\\my ws', 'start:C:\\Program Files (x86)\\my ws']);
+    assert.deepEqual(await restart(' "C:\\"'), ['stop:C:', 'start:C:'], 'a drive root reaches stop.ps1 as C:, which it reads as C:\\');
+    console.log('widget selftest: restart arguments ok');
+
+    // 8. The dashboard's start plan binds the widget to its exact workspace and port, or skips
+    // with a reason; it is never started for a port it cannot be given.
+    const require = createRequire(import.meta.url);
+    const { widgetPlan } = require('./start.cjs');
+    const base = { platform: 'win32', env: {}, coreRoot: 'C:\\core', workspace: ws, moduleRoot: path.dirname(SCRIPT), node: 'C:\\node.exe' };
+    const cmdOf = (plan) => plan.args[plan.args.length - 1];
+    assert.equal(widgetPlan({ ...base, platform: 'linux', port: 41000 }), null, 'Windows only');
+    assert.equal(widgetPlan({ ...base, env: { DODD_WIDGET: '0' }, port: 41000 }), null, 'DODD_WIDGET=0 suppresses');
+    const stock = cmdOf(widgetPlan({ ...base, port: 38472 }));
+    assert.match(stock, new RegExp(`-Workspace "${ws.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}" -ApiUrl "http://127\\.0\\.0\\.1:38472" -CoreRoot`));
+    assert.doesNotMatch(stock, /-OpenUrl/, 'the default port keeps the configured links');
+    const custom = cmdOf(widgetPlan({ ...base, port: 41234 }));
+    assert.match(custom, /-ApiUrl "http:\/\/127\.0\.0\.1:41234" -OpenUrl "http:\/\/127\.0\.0\.1:41234" -CoreRoot/);
+    for (const bad of [0, 65536, 1.5, Number.NaN, '41234', undefined]) {
+      assert.match(widgetPlan({ ...base, port: bad }).skip, /not a valid port/, `port ${String(bad)} is skipped`);
+    }
+    assert.match(widgetPlan({ ...base, workspace: 'relative\\ws', port: 41234 }).skip, /not an absolute path/);
+    assert.match(widgetPlan({ ...base, workspace: undefined, port: 41234 }).skip, /not an absolute path/);
+    assert.throws(() => widgetPlan({ ...base, workspace: 'C:\\a"b', port: 41234 }), /quotes, percent signs or newlines/);
+    console.log('widget selftest: start plan binds the exact port ok');
+
+    // 9. One widget per workspace and address. The identity names the single-instance lock, so
+    // two workspaces, or one workspace on two ports, do not block each other; a widget of the
+    // same workspace on another address is stale and is stopped, and nothing else is.
+    const bind = async (args) => (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Bind', ...args], { encoding: 'utf8' })).stdout;
+    const identity = async (workspace, apiUrl) => (await bind(['-Workspace', workspace, '-ApiUrl', apiUrl])).match(/bind: workspace=(.*) api=(.*) mutex=(\S+)/);
+    const a1 = await identity(wsA, 'http://127.0.0.1:41001');
+    // The binding names the folder by its full path, so compare with the real path of the parent: a
+    // runner's temp folder can be an 8.3 short name (the folder itself does not exist).
+    assert.equal(a1[1], path.join(fs.realpathSync.native(path.dirname(wsA)), path.basename(wsA)).toLowerCase());
+    assert.equal(a1[2], 'http://127.0.0.1:41001');
+    assert.match(a1[3], /^Local\\DoddHealthWidget-[0-9a-f]{16}$/);
+    assert.equal((await identity(wsA + '\\', 'HTTP://127.0.0.1:41001/'))[3], a1[3], 'the same binding names the same lock');
+    assert.notEqual((await identity(wsA, 'http://127.0.0.1:41002'))[3], a1[3], 'another port, another lock');
+    assert.notEqual((await identity(wsB, 'http://127.0.0.1:41001'))[3], a1[3], 'another workspace, another lock');
+    assert.match(await bind([]), /mutex=Local\\DoddHealthWidget\r?\n/, 'no workspace keeps the machine-wide lock');
+    const bound = (workspace, apiUrl) => ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, '-Workspace', `"${workspace}"`, ...(apiUrl ? ['-ApiUrl', `"${apiUrl}"`] : [])], true);
+    const stale = {
+      old: bound(wsA, 'http://127.0.0.1:41001'),
+      same: bound(wsA, 'http://127.0.0.1:41002'),
+      unbound: bound(wsA, ''),
+      other: bound(wsB, 'http://127.0.0.1:41001'),
+      none: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake]),
+    };
+    try {
+      await new Promise((r) => setTimeout(r, 1500));
+      const out = await bind(['-Workspace', wsA, '-ApiUrl', 'http://127.0.0.1:41002']);
+      assert.match(out, /replaced 1 stale widget\(s\)/);
+      await pause();
+      assert.equal(alive(stale.old), false, 'the widget on the old port is stopped');
+      for (const k of ['same', 'unbound', 'other', 'none']) assert.equal(alive(stale[k]), true, `widget ${k} keeps running`);
+      // A hand start (start.cmd <workspace>) passes no -ApiUrl: it replaces nobody, even though its default
+      // address differs from the dashboard's widget of the same workspace (here the 'same' stand-in).
+      const hand = await bind(['-Workspace', wsA]);
+      assert.match(hand, /replaced 0 stale widget\(s\)/);
+      await pause();
+      for (const k of ['old', 'same', 'unbound', 'other', 'none']) {
+        if (k === 'old') continue; // already stopped above
+        assert.equal(alive(stale[k]), true, `widget ${k} survives a hand start without -ApiUrl`);
+      }
+    } finally {
+      await Promise.all(Object.values(stale).map((child) => (child.exitCode !== null || child.signalCode !== null)
+        ? null : new Promise((r) => { child.once('exit', r); child.kill(); })));
+    }
+    console.log('widget selftest: one widget per workspace and address ok');
+
+    // 10. The widget shows only its own workspace's dashboard. A port that another workspace's dashboard
+    // (or something else) now answers on shows "other workspace": no data, no links. A second name of the
+    // same folder (a junction) is the same workspace.
+    const foreignJobs = [job('b-only', 'B Only Job', st({ consecutiveFailures: 2, lastRun: { status: 'failed' } }), 1)];
+    const foreign = await serve({ ...answers, '/api/jobs': foreignJobs, '/api/workspace-config': { path: path.join(otherWs, 'dodd.config.yaml'), error: null } });
+    const unnamed = await serve({ ...answers, '/api/workspace-config': undefined });
+    const failing = http.createServer((req, res) => { res.writeHead(req.url === '/api/workspace-config' ? 500 : 200, { 'content-type': 'application/json' }); res.end(JSON.stringify(req.url === '/api/workspace-config' ? { error: 'boom' } : (answers[req.url] ?? {}))); });
+    await new Promise((r) => failing.listen(0, '127.0.0.1', r));
+    const pathless = await serve({ ...answers, '/api/workspace-config': { error: null } });
+    const link = path.join(scratch, 'ws-link');
+    fs.symlinkSync(ws, link, 'junction');
+    try {
+      let out = await probe(['-ApiUrl', urlOf(foreign)]);
+      assert.match(out, /status: Other workspace \[bad\]/);
+      assert.match(out, /serves another workspace/);
+      assert.match(out, /actions: retry\r?\n/);
+      assert.doesNotMatch(out, /B Only Job|need |fact: |status: Up/);
+      // No usable answer from /api/workspace-config (a 404, an error, no path) fails closed too, but is not
+      // claimed to be another workspace: amber "workspace unconfirmed", no data, no links.
+      for (const [label, srv] of [['404', unnamed], ['500', failing], ['no path', pathless]]) {
+        out = await probe(['-ApiUrl', urlOf(srv)]);
+        assert.match(out, /status: Unconfirmed \[warn\]/, `${label}: unconfirmed`);
+        assert.match(out, /Could not confirm which workspace answers/, `${label}: says so`);
+        assert.doesNotMatch(out, /serves another workspace|CI Sync|status: Up|need |fact: /, `${label}: no claim, no data and no links`);
+      }
+      out = await probe(['-ApiUrl', api]);
+      assert.match(out, /status: Up \[ok\]/, 'the right workspace still reads');
+      // The same folder under another name is the same workspace (config path real, -Workspace a junction, and back).
+      const viaLink = async (workspace, apiUrl) => (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Probe', '-Workspace', workspace, '-ApiUrl', apiUrl], { encoding: 'utf8', env: { ...process.env, DODD_HOME: '' } })).stdout;
+      assert.match(await viaLink(link, api), /status: Up \[ok\]/, 'a junction to the workspace is the same workspace');
+      const viaLinkConfig = await serve({ ...answers, '/api/workspace-config': { path: path.join(link, 'dodd.config.yaml'), error: null } });
+      try { assert.match(await viaLink(ws, urlOf(viaLinkConfig)), /status: Up \[ok\]/, 'a dashboard that names the workspace by a junction is the same workspace'); } finally { viaLinkConfig.close(); }
+    } finally {
+      fs.rmdirSync(link);
+      for (const srv of [foreign, unnamed, failing, pathless]) { srv.closeAllConnections(); srv.close(); }
+    }
+    console.log('widget selftest: another workspace is not shown ok');
+
+    // 11. Replacing a widget: only one whose address no longer serves this workspace, and the dashboard's start under
+    // an older pack (no -ApiUrl, but -CoreRoot and -Node) which holds the machine-wide lock. A hand start is never replaced.
+    const ownDashboard = await serve({ ...answers, '/api/workspace-config': { path: path.join(wsA, 'dodd.config.yaml'), error: null } });
+    const target = 'http://127.0.0.1:41777';
+    const second = bound(wsA, urlOf(ownDashboard));
+    const oldPack = ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, '-Workspace', `"${wsA}"`, '-CoreRoot', '"C:\\core"', '-Node', '"C:\\node.exe"'], true);
+    const handStart = bound(wsA, '');
+    try {
+      await new Promise((r) => setTimeout(r, 1500));
+      let out = await bind(['-Workspace', wsA, '-ApiUrl', target]);
+      assert.match(out, /replaced 1 stale widget\(s\)/, 'only the older-pack start is replaced while the other address still serves this workspace');
+      await pause();
+      assert.equal(alive(oldPack), false, 'the older pack\'s start is replaced');
+      assert.equal(alive(second), true, 'a widget whose address still serves this workspace is kept');
+      assert.equal(alive(handStart), true, 'a hand start is never replaced');
+      ownDashboard.closeAllConnections();
+      await new Promise((r) => ownDashboard.close(r));
+      out = await bind(['-Workspace', wsA, '-ApiUrl', target]);
+      assert.match(out, /replaced 1 stale widget\(s\)/, 'once that address no longer serves this workspace it is stale');
+      await pause();
+      assert.equal(alive(second), false);
+      assert.equal(alive(handStart), true);
+    } finally {
+      await Promise.all([second, oldPack, handStart].map((child) => (child.exitCode !== null || child.signalCode !== null)
+        ? null : new Promise((r) => { child.once('exit', r); child.kill(); })));
+      if (ownDashboard.listening) { ownDashboard.closeAllConnections(); ownDashboard.close(); }
+    }
+    console.log('widget selftest: replacement checks the old address ok');
+  }
+
+  if (part === 1) {
+    // 12. A release shows only while it is newer than what is installed. release-check.json is
+    // written once a day, so after an update it still lists the releases just installed: those
+    // are hidden. The installed versions come from the core's update-status.mjs (the core, and a
+    // pack behind the workspace's moduleRoots); a repo it does not know keeps the cache's own
+    // verdict, marked unverified; without node the core's own package.json still decides.
+    // A quiet dashboard, so the release rows are not pushed past the card's six rows.
+    const saved = { ...answers };
+    Object.assign(answers, { '/api/decisions': { decisions: [] }, '/api/tasks?open=1': { tasks: [] }, '/api/lessons': { pending: [] }, '/api/jobs': [job('quiet', 'Quiet Job', st({}))] });
+    const packDir = path.join(scratch, 'packs', 'dodd-pack-demo');
+    fs.mkdirSync(path.join(packDir, 'modules'), { recursive: true });
+    fs.writeFileSync(path.join(packDir, 'package.json'), JSON.stringify({ name: '@dodd/demo', version: '0.3.0' }));
+    const pgit = (...a) => execFileSync('git', ['-C', packDir, ...a], { stdio: 'ignore' });
+    pgit('init', '-q'); pgit('add', '.'); pgit('-c', 'user.name=selftest', '-c', 'user.email=selftest' + '@' + 'example.invalid', 'commit', '-qm', 'pack');
+    fs.writeFileSync(path.join(ws, 'dodd.config.yaml'), `moduleRoots:\n  - ${JSON.stringify(path.join(packDir, 'modules'))}\n`);
+    fs.rmSync(path.join(ws, '.dodd', 'updates'), { recursive: true, force: true });
+    const checkFile = path.join(ws, '.dodd', 'cache', 'updates', 'release-check.json');
+    fs.mkdirSync(path.dirname(checkFile), { recursive: true });
+    const repo = (kind, name, current, latest, newer) => ({ kind, name, current, latest, newer, rejected: [], atTag: current, fetchError: null });
+    const writeCheck = (repos, checkedAt = new Date().toISOString()) => fs.writeFileSync(checkFile, JSON.stringify({ checkedAt, repos }));
+    const next = coreVersion.replace(/^(\d+)\.(\d+)\..*$/, (_, a, b) => `${a}.${Number(b) + 1}.0`);
+    const withCore = (node = process.execPath) => probe(['-ApiUrl', api, '-CoreRoot', coreRoot, '-Node', node]);
+    // Written before the last update: core 0.0.1 and demo 0.2.2 "waiting" while newer ones run.
+    writeCheck([repo('core', 'dodd-core', '0.0.0', '0.0.1', ['0.0.1']), repo('pack', 'dodd-pack-demo', '0.2.0', '0.2.2', ['0.2.1', '0.2.2'])]);
+    out = await withCore();
+    assert.doesNotMatch(out, /need release/, 'releases already installed are not waiting');
+    out = await withCore(path.join(scratch, 'no-node.exe'));
+    assert.doesNotMatch(out, /need release: Release \[info\] Dodd core/, 'without node the core package.json still decides');
+    writeCheck([
+      repo('core', 'dodd-core', coreVersion, next, [next]),
+      repo('pack', 'dodd-pack-demo', '0.3.0', '0.4.0', ['0.4.0']),
+      repo('pack', 'dodd-pack-ghost', '0.9.0', '1.0.0', ['1.0.0']),
+      repo('pack', 'dodd-acme', '0.3.0', '0.3.0', []),
+    ]);
+    out = await withCore();
+    // Blue (info): a release is information, not a problem.
+    assert.match(out, new RegExp(`need release: Release \\[info\\] Dodd core ${esc(next)} \\(from ${esc(coreVersion)}\\), opens /status\\r?\\n`));
+    assert.match(out, /need release: Release \[info\] demo 0\.4\.0 \(from 0\.3\.0\), opens \/status\r?\n/);
+    assert.match(out, /need release: Release \[info\] ghost 1\.0\.0 \(unverified\), opens \/status\r?\n/);
+    assert.doesNotMatch(out, /acme/);
+    // An old check adds its age and keeps the "unverified" mark.
+    writeCheck([repo('pack', 'dodd-pack-demo', '0.3.0', '0.4.0', ['0.4.0']), repo('pack', 'dodd-pack-ghost', '0.9.0', '1.0.0', ['1.0.0'])], new Date(Date.now() - 5 * 86_400_000).toISOString());
+    out = await withCore();
+    assert.match(out, /need release: Release \[info\] demo 0\.4\.0 \(from 0\.3\.0 · 5d old\)/, 'an old check says how old');
+    assert.match(out, /need release: Release \[info\] ghost 1\.0\.0 \(unverified · 5d old\)/, 'and still says unverified');
+    fs.rmSync(checkFile);
+    console.log('widget selftest: releases waiting against the installed versions ok');
+
+    // 13. A source that cannot be read is named, never shown as zero or as nothing waiting.
+    answers['/api/decisions'] = 500;
+    answers['/api/tasks?open=1'] = 500;
+    out = await probe(['-ApiUrl', api]);
+    assert.match(out, /partial: decisions, tasks\r?\n/);
+    assert.doesNotMatch(out, /need question|need overdue|need today|pill: All clear/);
+    assert.match(out, /pill: Partial \[warn\] \| could not read decisions, tasks\r?\n/);
+    answers['/api/decisions'] = { decisions: [] };
+    answers['/api/tasks?open=1'] = { tasks: [] };
+    out = await probe(['-ApiUrl', api]);
+    assert.match(out, /pill: All clear \[ok\]\r?\n/);
+    assert.doesNotMatch(out, /need |partial:/);
+    // Many rows: the card shows six and counts the rest; the bar counts the other failing jobs.
+    answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
+    out = await probe(['-ApiUrl', api]);
+    assert.equal([...out.matchAll(/^need /gm)].length, 6);
+    assert.match(out, /more: Show 2 remaining items, opens \/\r?\n/);
+    assert.match(out, /pill: 8 need you \| Failed \[bad\] \| Job 0 \u00b7 8 failed runs \| \+7 failing jobs\r?\n/);
+    // A source that failed is said in the bar even when something else leads: the counts it would
+    // have added are missing, and a missing count looks like zero.
+    answers['/api/tasks?open=1'] = 500;
+    out = await probe(['-ApiUrl', api]);
+    assert.match(out, /pill: 8 need you \| Failed \[bad\] \| Job 0 \u00b7 8 failed runs \| could not read tasks \| \+7 failing jobs\r?\n/);
+    assert.match(out, /partial: tasks\r?\n/);
+    // The total is the sum of the things the bar counts, so it is never smaller than a count beside it.
+    answers['/api/jobs'] = [job('j0', 'Job 0', st({ consecutiveFailures: 2, lastRun: { status: 'failed' } }))];
+    answers['/api/decisions'] = { decisions: [{ id: 'Q-1', question: 'First?' }, { id: 'Q-2', question: 'Second?' }] };
+    answers['/api/lessons'] = { pending: [{ id: 'l1' }, { id: 'l2' }, { id: 'l3' }] };
+    answers['/api/tasks?open=1'] = { tasks: Array.from({ length: 23 }, (_, i) => ({ id: 'T' + i, due: ymd(yesterday) })) };
+    out = await probe(['-ApiUrl', api]);
+    assert.match(out, /pill: 29 need you \| Failed \[bad\] \| Job 0 \u00b7 2 failed runs \| 2 questions \| 23 overdue \| 3 to review\r?\n/, 'one job, 2 questions, 23 tasks and 3 lessons are 29');
+    for (const line of out.match(/^pill: .*$/m)[0].split(' | ')) {
+      const n = Number(line.match(/^(\d+) (?:questions?|overdue|today|to review)/)?.[1] ?? 0);
+      assert.ok(n <= 29, 'no count beside the total is larger than it');
+    }
+    Object.assign(answers, saved);
+    console.log('widget selftest: partial reads, all clear and overflow ok');
+  }
+
+  if (part === 3) {
+    // 14. Quick capture posts one note to this workspace's dashboard, and to no other.
+    const capture = async (text, apiUrl = api) => {
+      try {
+        const r = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Capture', text, '-Workspace', ws, '-ApiUrl', apiUrl], { encoding: 'utf8' });
+        return { code: 0, out: r.stdout };
+      } catch (e) { return { code: e.code, out: e.stdout }; }
+    };
     posted.length = 0;
-    cap = await capture('Not for that workspace', urlOf(elsewhere));
+    let cap = await capture('Call the bank about the card');
+    assert.equal(cap.code, 0);
+    assert.match(cap.out, /captured inbox\/2026-12-14-captured\.md/);
+    assert.deepEqual(posted, [{ text: 'Call the bank about the card', source: 'widget' }]);
+    cap = await capture('reject me');
     assert.equal(cap.code, 1);
-    assert.match(cap.out, /not captured: The dashboard is not this workspace/);
-  } finally { elsewhere.close(); }
-  cap = await capture('Nobody home', 'http://127.0.0.1:9');
-  assert.equal(cap.code, 1);
-  assert.match(cap.out, /not captured: The dashboard did not answer/, 'a dashboard that is down is not "another workspace"');
-  // Without a workspace there is nothing to check the dashboard against: no capture, and no button.
-  const bare = { ...process.env, DODD_HOME: '' };
-  posted.length = 0;
-  const noWs = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Capture', 'no workspace bound', '-ApiUrl', api], { encoding: 'utf8', env: bare }).then((r) => ({ code: 0, out: r.stdout }), (e) => ({ code: e.code, out: e.stdout }));
-  assert.equal(noWs.code, 1);
-  assert.match(noWs.out, /not captured: This widget has no workspace/);
-  assert.deepEqual(posted, [], 'nothing was posted');
-  const noWsProbe = (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Probe', '-ApiUrl', api], { encoding: 'utf8', env: bare })).stdout;
-  assert.match(noWsProbe, /actions: open\r?\n/, 'no Quick capture button without a workspace');
-  // A note with line breaks arrives whole.
-  cap = await capture('First line\nsecond line');
-  assert.equal(cap.code, 0);
-  assert.deepEqual(posted, [{ text: 'First line\nsecond line', source: 'widget' }]);
-  // The window's capture box keeps a pasted note's line breaks (the paste is synthetic, EM_REPLACESEL, so the
-  // clipboard is never touched); Enter starts a new line, Ctrl+Enter saves, Esc cancels.
-  const pasteFile = path.join(scratch, 'paste.txt');
-  fs.writeFileSync(pasteFile, '  Call the bank\r\nabout the card — café\r\n');
-  const paste = (await run('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-CheckPaste', pasteFile], { encoding: 'utf8' })).stdout;
-  assert.match(paste, /multiline: True acceptsReturn: True/);
-  assert.match(paste, /sends: Call the bank\\r\\nabout the card — café\r?\n/);
-  assert.match(paste, /keys: enter= ctrl\+enter=submit esc=cancel/);
-  console.log('widget selftest: quick capture ok');
+    assert.match(cap.out, /not captured: text is required/);
+    const elsewhere = await serve({ ...answers, '/api/workspace-config': { path: path.join(otherWs, 'dodd.config.yaml'), error: null } });
+    try {
+      posted.length = 0;
+      cap = await capture('Not for that workspace', urlOf(elsewhere));
+      assert.equal(cap.code, 1);
+      assert.match(cap.out, /not captured: The dashboard is not this workspace/);
+    } finally { elsewhere.close(); }
+    cap = await capture('Nobody home', 'http://127.0.0.1:9');
+    assert.equal(cap.code, 1);
+    assert.match(cap.out, /not captured: The dashboard did not answer/, 'a dashboard that is down is not "another workspace"');
+    // Without a workspace there is nothing to check the dashboard against: no capture, and no button.
+    const bare = { ...process.env, DODD_HOME: '' };
+    posted.length = 0;
+    const noWs = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Capture', 'no workspace bound', '-ApiUrl', api], { encoding: 'utf8', env: bare }).then((r) => ({ code: 0, out: r.stdout }), (e) => ({ code: e.code, out: e.stdout }));
+    assert.equal(noWs.code, 1);
+    assert.match(noWs.out, /not captured: This widget has no workspace/);
+    assert.deepEqual(posted, [], 'nothing was posted');
+    const noWsProbe = (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Probe', '-ApiUrl', api], { encoding: 'utf8', env: bare })).stdout;
+    assert.match(noWsProbe, /actions: open\r?\n/, 'no Quick capture button without a workspace');
+    // A note with line breaks arrives whole.
+    cap = await capture('First line\nsecond line');
+    assert.equal(cap.code, 0);
+    assert.deepEqual(posted, [{ text: 'First line\nsecond line', source: 'widget' }]);
+    // The window's capture box keeps a pasted note's line breaks (the paste is synthetic, EM_REPLACESEL, so the
+    // clipboard is never touched); Enter starts a new line, Ctrl+Enter saves, Esc cancels.
+    const pasteFile = path.join(scratch, 'paste.txt');
+    fs.writeFileSync(pasteFile, '  Call the bank\r\nabout the card — café\r\n');
+    const paste = (await run('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-CheckPaste', pasteFile], { encoding: 'utf8' })).stdout;
+    assert.match(paste, /multiline: True acceptsReturn: True/);
+    assert.match(paste, /sends: Call the bank\\r\\nabout the card — café\r?\n/);
+    assert.match(paste, /keys: enter= ctrl\+enter=submit esc=cancel/);
+    // A long note is not cut without a word: the dashboard says so when it is too long.
+    const long = 'word '.repeat(14_000) + 'end';
+    fs.writeFileSync(pasteFile, long);
+    const whole = (await run('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-CheckPaste', pasteFile], { encoding: 'utf8' })).stdout.match(/^sends: (.*?)\r?$/m)[1];
+    assert.equal(whole.length, long.length, 'the box keeps a long note whole');
+    console.log('widget selftest: quick capture ok');
 
-  // The card is held open by an open capture only while the text box has keyboard focus or a send is in
-  // flight; an error or an edit nobody is typing in never holds it, and a capture the card closed on ends
-  // when empty and keeps typed text (and its error) otherwise.
-  const hold = (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-CheckHold'], { encoding: 'utf8' })).stdout.split(/\r?\n/).filter(Boolean);
-  assert.deepEqual(hold.filter((l) => l.startsWith('hold ')), [
-    'hold edit focused=True text=True -> True',
-    'hold edit focused=True text=False -> False',
-    'hold edit focused=False text=True -> False',
-    'hold edit focused=False text=False -> False',
-    'hold saving focused=True text=True -> True',
-    'hold saving focused=True text=False -> True',
-    'hold saving focused=False text=True -> True',
-    'hold saving focused=False text=False -> True',
-    'hold error focused=True text=True -> True',
-    'hold error focused=True text=False -> False',
-    'hold error focused=False text=True -> False',
-    'hold error focused=False text=False -> False',
-    'hold done focused=True text=True -> False',
-    'hold done focused=True text=False -> False',
-    'hold done focused=False text=True -> False',
-    'hold done focused=False text=False -> False',
-  ]);
-  assert.deepEqual(hold.filter((l) => l.startsWith('release ')), [
-    'release edit text=True -> keep',
-    'release edit text=False -> end',
-    'release saving text=True -> none',
-    'release saving text=False -> none',
-    'release error text=True -> keep',
-    'release error text=False -> end',
-    'release done text=True -> none',
-    'release done text=False -> none',
-  ]);
-  // A script variable is case-insensitive and a script parameter is typed: a window state kept in
-  // $script:<parameter name> would be turned into text (this made Quick capture's state a string whose
-  // Mode was always empty, so the card never closed). No $script: variable may share a parameter's name.
-  const source = fs.readFileSync(SCRIPT, 'utf8');
-  const params = new Set([...source.slice(0, source.indexOf('\n)')).matchAll(/\$(\w+)\s*(?:=|,|$)/gm)].map((m) => m[1].toLowerCase()));
-  assert.ok(params.has('capture') && params.has('apiurl'), 'the parameter block was read');
-  const code = source.split(/\r?\n/).filter((l) => !l.trimStart().startsWith('#')).join('\n');
-  const clashes = [...new Set([...code.matchAll(/\$script:(\w+)/gi)].map((m) => m[1].toLowerCase()))].filter((n) => params.has(n));
-  assert.deepEqual(clashes, [], 'no $script: variable shares a parameter name');
+    // The card is held open by an open capture only while the text box has keyboard focus or a send is in
+    // flight; an error or an edit nobody is typing in never holds it, and a capture the card closed on ends
+    // when empty and keeps typed text (and its error) otherwise.
+    const hold = (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-CheckHold'], { encoding: 'utf8' })).stdout.split(/\r?\n/).filter(Boolean);
+    assert.deepEqual(hold.filter((l) => l.startsWith('hold ')), [
+      'hold edit focused=True text=True -> True',
+      'hold edit focused=True text=False -> False',
+      'hold edit focused=False text=True -> False',
+      'hold edit focused=False text=False -> False',
+      'hold saving focused=True text=True -> True',
+      'hold saving focused=True text=False -> True',
+      'hold saving focused=False text=True -> True',
+      'hold saving focused=False text=False -> True',
+      'hold error focused=True text=True -> True',
+      'hold error focused=True text=False -> False',
+      'hold error focused=False text=True -> False',
+      'hold error focused=False text=False -> False',
+      'hold done focused=True text=True -> False',
+      'hold done focused=True text=False -> False',
+      'hold done focused=False text=True -> False',
+      'hold done focused=False text=False -> False',
+    ]);
+    assert.deepEqual(hold.filter((l) => l.startsWith('release ')), [
+      'release edit text=True -> keep',
+      'release edit text=False -> end',
+      'release saving text=True -> none',
+      'release saving text=False -> none',
+      'release error text=True -> keep',
+      'release error text=False -> end',
+      'release done text=True -> none',
+      'release done text=False -> none',
+    ]);
+    // A script variable is case-insensitive and a script parameter is typed: a window state kept in
+    // $script:<parameter name> would be turned into text (this made Quick capture's state a string whose
+    // Mode was always empty, so the card never closed). No $script: variable may share a parameter's name.
+    const source = fs.readFileSync(SCRIPT, 'utf8');
+    const params = new Set([...source.slice(0, source.indexOf('\n)')).matchAll(/\$(\w+)\s*(?:=|,|$)/gm)].map((m) => m[1].toLowerCase()));
+    assert.ok(params.has('capture') && params.has('apiurl'), 'the parameter block was read');
+    const code = source.split(/\r?\n/).filter((l) => !l.trimStart().startsWith('#')).join('\n');
+    const clashes = [...new Set([...code.matchAll(/\$script:(\w+)/gi)].map((m) => m[1].toLowerCase()))].filter((n) => params.has(n));
+    assert.deepEqual(clashes, [], 'no $script: variable shares a parameter name');
 
-  // The window's own code, with the window never shown (no focus taken, no pointer moved): the timer is
-  // ticked by hand and the pointer is a flag. The text box has no focus here, so this covers the rules
-  // for a card nobody is typing in: it closes a second after the pointer leaves, an empty capture ends,
-  // typed text (and its error) stays, a send in flight holds the card, and Done closes by itself.
-  const holdDir = path.join(scratch, 'hold');
-  fs.mkdirSync(holdDir, { recursive: true });
-  const driver = String.raw`
+    // The window's own code, with the window never shown (no focus taken, no pointer moved): the timer is
+    // ticked by hand and the pointer is a flag. The text box has no focus here, so this covers the rules
+    // for a card nobody is typing in: it closes a second after the pointer leaves, an empty capture ends,
+    // typed text (and its error) stays, a send in flight holds the card, and Done closes by itself.
+    const holdDir = path.join(scratch, 'hold');
+    fs.mkdirSync(holdDir, { recursive: true });
+    const driver = String.raw`
 $tick = { [void]$uiTimer.GetType().GetMethod('OnTick', [System.Reflection.BindingFlags]'NonPublic,Instance').Invoke($uiTimer, @([EventArgs]::Empty)) }
 function Run-For([int]$ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { Start-Sleep -Milliseconds 30; & $tick } }
 function Show-State([string]$label) {
@@ -646,111 +670,113 @@ Run-For 2400
 Show-State done
 $form.Close()
 `;
-  const anchors = ['$inside = $form.Bounds.Contains([System.Windows.Forms.Cursor]::Position)', '[void]$form.ShowDialog()'];
-  for (const a of anchors) assert.ok(source.includes(a), 'the window code still has: ' + a);
-  fs.writeFileSync(path.join(holdDir, 'dodd-health.ps1'), source
-    .replace(anchors[0], () => '$inside = [bool]$script:testInside')
-    .replace(anchors[1], () => driver));
-  const holdWs = path.join(scratch, 'hold-ws');
-  fs.mkdirSync(path.join(holdWs, '.dodd'), { recursive: true });
-  const states = Object.fromEntries((await run('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(holdDir, 'dodd-health.ps1'), '-Workspace', holdWs, '-ApiUrl', 'http://127.0.0.1:9'], { encoding: 'utf8', timeout: 120_000 })).stdout
-    .split(/\r?\n/).map((l) => l.match(/^state (\S+) expanded=(\S+) capture=(\S+) text=(.*)$/)).filter(Boolean)
-    .map((m) => [m[1], { open: m[2] === 'True', mode: m[3], text: m[4] }]));
-  assert.deepEqual(states.started, { open: true, mode: 'edit', text: '' }, 'Quick capture starts: the state keeps its Mode');
-  assert.deepEqual(states['typed-just-left'], { open: true, mode: 'edit', text: 'half a note' }, 'the card waits the close delay');
-  assert.deepEqual(states['typed-later'], { open: false, mode: 'edit', text: 'half a note' }, 'no focus in the box: the card closes, the text stays');
-  assert.deepEqual(states['typed-reopened'], { open: true, mode: 'edit', text: 'half a note' }, 'the text shows again when the card opens');
-  assert.deepEqual(states.empty, { open: false, mode: 'none', text: '' }, 'an empty capture ends when the card closes');
-  assert.deepEqual(states['error-with-text'], { open: false, mode: 'error', text: 'failed note' }, 'an error does not hold the card; the unsent text stays');
-  assert.deepEqual(states['error-empty'], { open: false, mode: 'none', text: '' }, 'an error with nothing typed ends');
-  assert.deepEqual(states.saving, { open: true, mode: 'saving', text: 'sending' }, 'a send in flight holds the card');
-  assert.deepEqual(states['saving-failed'], { open: false, mode: 'error', text: 'sending' }, 'a failed send does not hold it');
-  assert.equal(states.done.open, false, 'Done closes with the card');
-  console.log('widget selftest: capture hold ok');
+    const anchors = ['$inside = $form.Bounds.Contains([System.Windows.Forms.Cursor]::Position)', '[void]$form.ShowDialog()'];
+    for (const a of anchors) assert.ok(source.includes(a), 'the window code still has: ' + a);
+    fs.writeFileSync(path.join(holdDir, 'dodd-health.ps1'), source
+      .replace(anchors[0], () => '$inside = [bool]$script:testInside')
+      .replace(anchors[1], () => driver));
+    const holdWs = path.join(scratch, 'hold-ws');
+    fs.mkdirSync(path.join(holdWs, '.dodd'), { recursive: true });
+    const states = Object.fromEntries((await run('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(holdDir, 'dodd-health.ps1'), '-Workspace', holdWs, '-ApiUrl', 'http://127.0.0.1:9'], { encoding: 'utf8', timeout: 120_000 })).stdout
+      .split(/\r?\n/).map((l) => l.match(/^state (\S+) expanded=(\S+) capture=(\S+) text=(.*)$/)).filter(Boolean)
+      .map((m) => [m[1], { open: m[2] === 'True', mode: m[3], text: m[4] }]));
+    assert.deepEqual(states.started, { open: true, mode: 'edit', text: '' }, 'Quick capture starts: the state keeps its Mode');
+    assert.deepEqual(states['typed-just-left'], { open: true, mode: 'edit', text: 'half a note' }, 'the card waits the close delay');
+    assert.deepEqual(states['typed-later'], { open: false, mode: 'edit', text: 'half a note' }, 'no focus in the box: the card closes, the text stays');
+    assert.deepEqual(states['typed-reopened'], { open: true, mode: 'edit', text: 'half a note' }, 'the text shows again when the card opens');
+    assert.deepEqual(states.empty, { open: false, mode: 'none', text: '' }, 'an empty capture ends when the card closes');
+    assert.deepEqual(states['error-with-text'], { open: false, mode: 'error', text: 'failed note' }, 'an error does not hold the card; the unsent text stays');
+    assert.deepEqual(states['error-empty'], { open: false, mode: 'none', text: '' }, 'an error with nothing typed ends');
+    assert.deepEqual(states.saving, { open: true, mode: 'saving', text: 'sending' }, 'a send in flight holds the card');
+    assert.deepEqual(states['saving-failed'], { open: false, mode: 'error', text: 'sending' }, 'a failed send does not hold it');
+    assert.equal(states.done.open, false, 'Done closes with the card');
+    console.log('widget selftest: capture hold ok');
+  }
 
-  // 15. The window's drawing code runs for each state: -Render writes the bar and the card (and,
-  // with the dashboard up, the card with capture open) as PNG files at their pixel size.
-  const renderAt = async (apiUrl, extra = []) => {
-    const dir = fs.mkdtempSync(path.join(scratch, 'render-'));
-    const r = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Render', dir, '-Workspace', ws, '-ApiUrl', apiUrl, ...extra], { encoding: 'utf8' });
-    const files = fs.readdirSync(dir).sort();
-    for (const f of files) assert.deepEqual([...fs.readFileSync(path.join(dir, f)).subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `${f} is a PNG`);
-    return { dir, files, out: r.stdout };
-  };
-  let shot = await renderAt(api);
-  assert.deepEqual(shot.files, ['card-capture.png', 'card-captured.png', 'card.png', 'pill.png']);
-  assert.match(shot.out, /rendered pill\.png \d+x32/);
-  shot = await renderAt('http://127.0.0.1:9');
-  assert.deepEqual(shot.files, ['card.png', 'pill.png']);
-  shot = await renderAt('http://127.0.0.1:9', ['-RenderState', 'checking']);
-  assert.deepEqual(shot.files, ['card.png', 'pill.png']);
-  // DPI: the same layout drawn at 125% and 150% is that many device pixels, not a stretched 96-dpi
-  // picture; at 1 it is unchanged.
-  const sizes = (out) => Object.fromEntries([...out.matchAll(/rendered (\S+) (\d+)x(\d+) at scale ([\d.]+)/g)].map((m) => [m[1], { w: Number(m[2]), h: Number(m[3]), s: Number(m[4]) }]));
-  const at1 = sizes((await renderAt(api)).out);
-  assert.equal(at1['pill.png'].s, 1);
-  for (const scale of [1.25, 1.5]) {
-    const big = sizes((await renderAt(api, ['-RenderScale', String(scale)])).out);
-    for (const f of ['pill.png', 'card.png', 'card-capture.png']) {
-      assert.equal(big[f].s, scale, `${f} at ${scale}`);
-      assert.equal(big[f].w, Math.round(at1[f].w * scale), `${f} width at ${scale}`);
-      assert.equal(big[f].h, Math.round(at1[f].h * scale), `${f} height at ${scale}`);
+  if (part === 4) {
+    // 15. The window's drawing code runs for each state: -Render writes the bar and the card (and,
+    // with the dashboard up, the card with capture open) as PNG files at their pixel size.
+    const renderAt = async (apiUrl, extra = []) => {
+      const dir = fs.mkdtempSync(path.join(scratch, 'render-'));
+      const r = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Render', dir, '-Workspace', ws, '-ApiUrl', apiUrl, ...extra], { encoding: 'utf8' });
+      const files = fs.readdirSync(dir).sort();
+      for (const f of files) assert.deepEqual([...fs.readFileSync(path.join(dir, f)).subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `${f} is a PNG`);
+      return { dir, files, out: r.stdout };
+    };
+    let shot = await renderAt(api);
+    assert.deepEqual(shot.files, ['card-capture.png', 'card-captured.png', 'card.png', 'pill.png']);
+    assert.match(shot.out, /rendered pill\.png \d+x32/);
+    shot = await renderAt('http://127.0.0.1:9');
+    assert.deepEqual(shot.files, ['card.png', 'pill.png']);
+    shot = await renderAt('http://127.0.0.1:9', ['-RenderState', 'checking']);
+    assert.deepEqual(shot.files, ['card.png', 'pill.png']);
+    // DPI: the same layout drawn at 125% and 150% is that many device pixels, not a stretched 96-dpi
+    // picture; at 1 it is unchanged.
+    const sizes = (out) => Object.fromEntries([...out.matchAll(/rendered (\S+) (\d+)x(\d+) at scale ([\d.]+)/g)].map((m) => [m[1], { w: Number(m[2]), h: Number(m[3]), s: Number(m[4]) }]));
+    const at1 = sizes((await renderAt(api)).out);
+    assert.equal(at1['pill.png'].s, 1);
+    for (const scale of [1.25, 1.5]) {
+      const big = sizes((await renderAt(api, ['-RenderScale', String(scale)])).out);
+      for (const f of ['pill.png', 'card.png', 'card-capture.png']) {
+        assert.equal(big[f].s, scale, `${f} at ${scale}`);
+        assert.equal(big[f].w, Math.round(at1[f].w * scale), `${f} width at ${scale}`);
+        assert.equal(big[f].h, Math.round(at1[f].h * scale), `${f} height at ${scale}`);
+      }
     }
-  }
-  // The logo in the bar and the card: a platinum ring with the green macron, never one colour.
-  shot = await renderAt(api, ['-RenderScale', '2']);
-  const colours = async (file, points) => {
-    const read = points.map(([x, y]) => `$b.GetPixel(${x}, ${y}).ToArgb().ToString('X8').Substring(2)`).join('; ');
-    const r = await run('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap '${path.join(shot.dir, file).replaceAll("'", "''")}'; ${read}; $b.Dispose()`], { encoding: 'utf8' });
-    return r.stdout.trim().split(/\s+/);
-  };
-  for (const [file, macron, ring] of [['pill.png', [36, 20], [26, 36]], ['card.png', [44, 32], [34, 48]]]) {
-    assert.deepEqual(await colours(file, [macron, ring]), ['42DDA0', 'DFEAE8'], `${file}: a green macron over a platinum ring`);
-  }
-  console.log('widget selftest: render ok');
+    // The logo in the bar and the card: a platinum ring with the green macron, never one colour.
+    shot = await renderAt(api, ['-RenderScale', '2']);
+    const colours = async (file, points) => {
+      const read = points.map(([x, y]) => `$b.GetPixel(${x}, ${y}).ToArgb().ToString('X8').Substring(2)`).join('; ');
+      const r = await run('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap '${path.join(shot.dir, file).replaceAll("'", "''")}'; ${read}; $b.Dispose()`], { encoding: 'utf8' });
+      return r.stdout.trim().split(/\s+/);
+    };
+    for (const [file, macron, ring] of [['pill.png', [36, 20], [26, 36]], ['card.png', [44, 32], [34, 48]]]) {
+      assert.deepEqual(await colours(file, [macron, ring]), ['42DDA0', 'DFEAE8'], `${file}: a green macron over a platinum ring`);
+    }
+    console.log('widget selftest: render ok');
 
-  // 16. What the pictures say (-Render also lists their text): the bar leads with the total and
-  // always says a source could not be read; the card says what its overflow link counts, keeps a
-  // long question whole on two lines, and wraps the explanation of a foreign or unconfirmed dashboard.
-  const textOf = (out, name) => [...out.matchAll(new RegExp(`^text ${esc(name)}: (.*)$`, 'gm'))].map((m) => m[1].replace(/\r$/, ''));
-  const clarity = { ...answers };
-  answers['/api/decisions'] = { decisions: [{ id: 'Q-9', question: 'Ship Orbit 2.8.1 on Friday or wait for the vendor patch?' }] };
-  answers['/api/tasks?open=1'] = 500;
-  answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
-  shot = await renderAt(api);
-  const bar = textOf(shot.out, 'pill.png');
-  assert.ok(bar.includes('12 need you \u00b7'), `the bar leads with the total: ${bar}`);
-  assert.ok(bar.some((t) => /could not read tasks/.test(t)), `the bar says a source failed: ${bar}`);
-  assert.ok(bar.includes('Job 0 \u00b7 8 failed runs'), `failed runs are spelled out: ${bar}`);
-  assert.ok(bar.some((t) => /\+\d+ more items?$/.test(t)), `the bar's overflow says what it counts: ${bar}`);
-  assert.ok(!bar.some((t) => /\u00d78|\+\d+ more$/.test(t)), 'no bare count');
-  // A long job name is shortened before its failed-run count is: the count stays whole.
-  answers['/api/jobs'] = [job('long', 'A scheduled job whose name is far too long for the bar', st({ consecutiveFailures: 3, lastRun: { status: 'failed' } }))];
-  const longBar = textOf((await renderAt(api)).out, 'pill.png');
-  assert.ok(longBar.some((t) => t.endsWith('\u00b7 3 failed runs') && t.includes('\u2026')), `the name is cut, the count is not: ${longBar}`);
-  answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
-  const card = textOf(shot.out, 'card.png');
-  assert.ok(card.includes('Show 4 remaining items in Today'), `the overflow link says what it counts: ${card}`);
-  assert.ok(card.some((t) => /Could not read: tasks/.test(t)), 'the card names the failed source');
-  // The long question: two lines at the row's full width (a short list, so it is among the rows shown).
-  answers['/api/jobs'] = [job('j0', 'Job 0', st({ consecutiveFailures: 3, lastRun: { status: 'failed' } }))];
-  shot = await renderAt(api);
-  const words = textOf(shot.out, 'card.png').join(' ');
-  assert.match(words, /Ship Orbit 2\.8\.1 on Friday/);
-  assert.match(words, /wait for the vendor patch\?/, 'the question keeps its alternative');
-  assert.doesNotMatch(words, /Q-9/, 'the id is left to the opened record');
-  assert.ok(!card.some((t) => t.endsWith('\u2026') && /Ship|vendor/.test(t)), 'the question is not cut');
-  const foreignWs = path.join(scratch, 'other-ws');
-  fs.mkdirSync(foreignWs, { recursive: true });
-  answers['/api/workspace-config'] = { path: path.join(foreignWs, 'dodd.config.yaml'), error: null };
-  shot = await renderAt(api);
-  const foreignCard = textOf(shot.out, 'card.png');
-  assert.ok(foreignCard.length >= 4 && foreignCard.some((t) => /serves another workspace|so nothing from it/.test(t)), `the explanation is wrapped, not one cut line: ${foreignCard}`);
-  assert.ok(!foreignCard.some((t) => t.endsWith('\u2026')), 'and not cut');
-  Object.assign(answers, clarity);
-  console.log('widget selftest: clarity ok');
+    // 16. What the pictures say (-Render also lists their text): the bar leads with the total and
+    // always says a source could not be read; the card says what its overflow link counts, keeps a
+    // long question whole on two lines, and wraps the explanation of a foreign or unconfirmed dashboard.
+    const textOf = (out, name) => [...out.matchAll(new RegExp(`^text ${esc(name)}: (.*)$`, 'gm'))].map((m) => m[1].replace(/\r$/, ''));
+    const clarity = { ...answers };
+    answers['/api/decisions'] = { decisions: [{ id: 'Q-9', question: 'Ship Orbit 2.8.1 on Friday or wait for the vendor patch?' }] };
+    answers['/api/tasks?open=1'] = 500;
+    answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
+    shot = await renderAt(api);
+    const bar = textOf(shot.out, 'pill.png');
+    assert.ok(bar.includes('12 need you \u00b7'), `the bar leads with the total: ${bar}`);
+    assert.ok(bar.some((t) => /could not read tasks/.test(t)), `the bar says a source failed: ${bar}`);
+    assert.ok(bar.includes('Job 0 \u00b7 8 failed runs'), `failed runs are spelled out: ${bar}`);
+    assert.ok(bar.some((t) => /\+\d+ more items?$/.test(t)), `the bar's overflow says what it counts: ${bar}`);
+    assert.ok(!bar.some((t) => /\u00d78|\+\d+ more$/.test(t)), 'no bare count');
+    // A long job name is shortened before its failed-run count is: the count stays whole.
+    answers['/api/jobs'] = [job('long', 'A scheduled job whose name is far too long for the bar', st({ consecutiveFailures: 3, lastRun: { status: 'failed' } }))];
+    const longBar = textOf((await renderAt(api)).out, 'pill.png');
+    assert.ok(longBar.some((t) => t.endsWith('\u00b7 3 failed runs') && t.includes('\u2026')), `the name is cut, the count is not: ${longBar}`);
+    answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
+    const card = textOf(shot.out, 'card.png');
+    assert.ok(card.includes('Show 4 remaining items in Today'), `the overflow link says what it counts: ${card}`);
+    assert.ok(card.some((t) => /Could not read: tasks/.test(t)), 'the card names the failed source');
+    // The long question: two lines at the row's full width (a short list, so it is among the rows shown).
+    answers['/api/jobs'] = [job('j0', 'Job 0', st({ consecutiveFailures: 3, lastRun: { status: 'failed' } }))];
+    shot = await renderAt(api);
+    const words = textOf(shot.out, 'card.png').join(' ');
+    assert.match(words, /Ship Orbit 2\.8\.1 on Friday/);
+    assert.match(words, /wait for the vendor patch\?/, 'the question keeps its alternative');
+    assert.doesNotMatch(words, /Q-9/, 'the id is left to the opened record');
+    assert.ok(!card.some((t) => t.endsWith('\u2026') && /Ship|vendor/.test(t)), 'the question is not cut');
+    const foreignWs = path.join(scratch, 'other-ws');
+    fs.mkdirSync(foreignWs, { recursive: true });
+    answers['/api/workspace-config'] = { path: path.join(foreignWs, 'dodd.config.yaml'), error: null };
+    shot = await renderAt(api);
+    const foreignCard = textOf(shot.out, 'card.png');
+    assert.ok(foreignCard.length >= 4 && foreignCard.some((t) => /serves another workspace|so nothing from it/.test(t)), `the explanation is wrapped, not one cut line: ${foreignCard}`);
+    assert.ok(!foreignCard.some((t) => t.endsWith('\u2026')), 'and not cut');
+    Object.assign(answers, clarity);
+    console.log('widget selftest: clarity ok');
+  }
 } finally {
   server.close();
   fs.rmSync(scratch, { recursive: true, force: true });
 }
-console.log('widget selftest: ok');

@@ -206,7 +206,8 @@ function Get-JobHealth {
 
 function Get-TaskCounts {
   param($Json)
-  $today = (Get-Date).ToString('yyyy-MM-dd')
+  # Not in the user's calendar: in Thailand the year is 2569, and every task would be overdue.
+  $today = (Get-Date).ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
   $overdue = 0
   $dueToday = 0
   foreach ($t in @($Json.tasks)) {
@@ -225,34 +226,11 @@ function Get-CoreVersion {
   try { return [string]((Get-Content -LiteralPath (Join-Path $CoreRoot 'package.json') -Raw) | ConvertFrom-Json).version } catch { return $null }
 }
 
-# -1, 0 or 1 for two release versions, by semver precedence: a leading v and any +build part
-# ignored, a -pre release before its release (0.52.0-rc.1 < 0.52.0), pre-release identifiers
-# compared one by one (numbers as numbers, below words). 0 when either cannot be read, so an
-# unreadable version never claims a release.
+# -1, 0 or 1 for two release versions (x.y.z, a leading v ignored). 0 when either cannot be
+# read, so an unreadable version never claims a release.
 function Compare-Version {
   param([string]$A, [string]$B)
-  try {
-    $a = ($A -replace '^v', '') -replace '\+.*$', ''
-    $b = ($B -replace '^v', '') -replace '\+.*$', ''
-    $pa = ''; $pb = ''
-    if ($a -match '^([^-]+)-(.+)$') { $a = $Matches[1]; $pa = $Matches[2] }
-    if ($b -match '^([^-]+)-(.+)$') { $b = $Matches[1]; $pb = $Matches[2] }
-    $c = ([version]$a).CompareTo([version]$b)
-    if ($c -ne 0) { return [Math]::Sign($c) }
-    if ($pa -eq $pb) { return 0 }
-    if (-not $pa) { return 1 }
-    if (-not $pb) { return -1 }
-    $xa = $pa.Split('.'); $xb = $pb.Split('.')
-    for ($i = 0; $i -lt [Math]::Min($xa.Count, $xb.Count); $i++) {
-      $na = $xa[$i] -match '^\d+$'; $nb = $xb[$i] -match '^\d+$'
-      if ($na -and $nb) { $c = ([long]$xa[$i]).CompareTo([long]$xb[$i]) }
-      elseif ($na) { $c = -1 }
-      elseif ($nb) { $c = 1 }
-      else { $c = [string]::CompareOrdinal($xa[$i], $xb[$i]) }
-      if ($c -ne 0) { return [Math]::Sign($c) }
-    }
-    return [Math]::Sign($xa.Count.CompareTo($xb.Count))
-  } catch { return 0 }
+  try { return ([version]($A -replace '^v', '')).CompareTo([version]($B -replace '^v', '')) } catch { return 0 }
 }
 
 # ops/scripts/update-status.mjs --json: the last update and CLI upgrade (and whether a later
@@ -479,13 +457,6 @@ function Get-Snapshot {
   return [pscustomobject]$snap
 }
 
-# The dashboard page for the inbox: its own page from core 0.52, the Tasks page before.
-function Get-InboxPath {
-  $v = Get-CoreVersion
-  if ($v -and (Compare-Version $v '0.52.0') -lt 0) { return '/tasks' }
-  return '/inbox'
-}
-
 function New-Tag { param([string]$Word, [string]$Tone, [string]$Glyph) [pscustomobject]@{ Word = $Word; Tone = $Tone; Glyph = $Glyph } }
 
 # One "Needs you" row. Group and Unit build the bar's short counts: a group with a Unit is
@@ -648,7 +619,7 @@ function Build-Model {
     $m.Pill = [pscustomobject]@{ Tag = $lead.Tag; Title = $title; Rest = $rest; RestItems = $restItems; Total = $total; Notice = $notice; Name = $lead.Title; Suffix = $suffix }
   }
 
-  if ($S.Triage.Inbox) { $m.Facts += [pscustomobject]@{ Text = "Inbox $($S.Triage.Inbox)"; Path = (Get-InboxPath) } }
+  if ($S.Triage.Inbox) { $m.Facts += [pscustomobject]@{ Text = "Inbox $($S.Triage.Inbox)"; Path = '/inbox' } }
   if ($S.Triage.Unread) { $m.Facts += [pscustomobject]@{ Text = "Unread $($S.Triage.Unread)"; Path = '/library?view=reading' } }
   if ($j.Muted -gt 0) { $m.Facts += [pscustomobject]@{ Text = "Muted $($j.Muted)"; Path = '/system' } }
   $m.Partial = @($S.Partial)
@@ -1254,7 +1225,7 @@ function New-Layout {
         # Drawn only while saving (the text box is hidden then) and in renders.
         $py = $y + 8
         foreach ($line in @(($CaptureState.Preview -split "`r?`n") | Select-Object -First 3)) {
-          [void]$ops.Add(@{ K = 'text'; X = $pad + 10; Y = $py; T = (Format-Fit $line $fBody ($inner - 20)); F = $fBody; C = 'muted' })
+          [void]$ops.Add(@{ K = 'text'; X = $pad + 10; Y = $py; T = (Format-Fit $line.Substring(0, [Math]::Min(200, $line.Length)) $fBody ($inner - 20)); F = $fBody; C = 'muted' })
           $py += 18
         }
       }
@@ -1468,7 +1439,9 @@ function New-CaptureBox {
   $box.ForeColor = $col.text
   # A control is not drawn through the scale transform: its font is sized in device pixels.
   $box.Font = New-Object System.Drawing.Font($fBody.FontFamily, [single]($fBody.Size * $uiScale), $fBody.Style, [System.Drawing.GraphicsUnit]::Pixel)
-  $box.MaxLength = 2000
+  # No limit here: the box would cut a longer paste without a word. The dashboard refuses a note
+  # that is too long, says so, and the text stays in the box.
+  $box.MaxLength = 0
   return $box
 }
 
