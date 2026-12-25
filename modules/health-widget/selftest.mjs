@@ -140,6 +140,14 @@ try {
     assert.deepEqual(order, ['job', 'question', 'question', 'overdue', 'today', 'review']);
     console.log('widget selftest: healthy dashboard ok');
 
+    // Due dates are counted in the common calendar, not in the one of the user's region.
+    for (const culture of ['th-TH', 'ar-SA', 'fa-IR']) {
+      const command = `[System.Threading.Thread]::CurrentThread.CurrentCulture = '${culture}'; & '${SCRIPT.replaceAll("'", "''")}' -Probe -Workspace '${ws.replaceAll("'", "''")}' -ApiUrl '${api}'`;
+      const { stdout } = await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { encoding: 'utf8' });
+      assert.match(stdout, /need overdue: Late \[warn\] 1 task overdue/, culture);
+      assert.match(stdout, /need today: Today \[warn\] 1 task due today/, culture);
+    }
+
     // 2. Muting a job leaves it out and says so.
     const settings = path.join(scratch, 'settings.json');
     fs.writeFileSync(settings, JSON.stringify({ muted: ['ci-sync'] }));
@@ -555,6 +563,11 @@ try {
     assert.match(paste, /multiline: True acceptsReturn: True/);
     assert.match(paste, /sends: Call the bank\\r\\nabout the card — café\r?\n/);
     assert.match(paste, /keys: enter= ctrl\+enter=submit esc=cancel/);
+    // A long note is not cut without a word: the dashboard says so when it is too long.
+    const long = 'word '.repeat(14_000) + 'end';
+    fs.writeFileSync(pasteFile, long);
+    const whole = (await run('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-CheckPaste', pasteFile], { encoding: 'utf8' })).stdout.match(/^sends: (.*?)\r?$/m)[1];
+    assert.equal(whole.length, long.length, 'the box keeps a long note whole');
     console.log('widget selftest: quick capture ok');
 
     // The card is held open by an open capture only while the text box has keyboard focus or a send is in
