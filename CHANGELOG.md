@@ -4,6 +4,14 @@ Health Widget pack (`Dodd-Zone/dodd-pack-widget`).
 
 ## Unreleased
 
+## 0.4.7 (2026-12-25)
+
+- **Fixed:** Quick capture keeps a long note whole, and due dates are right under every regional setting
+
+### Upgrade notes
+
+None.
+
 ## 0.4.6 (2026-12-24)
 
 - **Changed:** Support Dodd 0.66.x — host.core is >=0.60.0 <0.67.0. The minimum core version is unchanged.
