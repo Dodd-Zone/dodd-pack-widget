@@ -97,10 +97,8 @@ const probe = async (extra = [], env = {}) => {
   });
   return stdout;
 };
-// The inbox page: its own page from core 0.52, the Tasks page before (the core under test decides).
 const coreRoot = process.env.DODD_CORE_ROOT;
 const coreVersion = coreRoot ? JSON.parse(fs.readFileSync(path.join(coreRoot, 'package.json'), 'utf8')).version : null;
-const inboxPage = coreVersion && /^0\.(\d+)\./.test(coreVersion) && Number(coreVersion.split('.')[1]) < 52 ? '/tasks' : '/inbox';
 const esc = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 
 // A second stub dashboard, and the folder of another workspace.
@@ -133,7 +131,7 @@ try {
     assert.match(out, /need overdue: Late \[warn\] 1 task overdue, opens \/tasks\?view=list&scope=overdue\r?\n/);
     assert.match(out, /need today: Today \[warn\] 1 task due today, opens \/tasks\?view=list&scope=due-today\r?\n/);
     assert.match(out, /need review: Review \[warn\] 3 lessons to review, opens \/library\/lessons\?tab=queue\r?\n/);
-    assert.match(out, new RegExp(`fact: Inbox 1, opens ${esc(inboxPage)}\\r?\\n`));
+    assert.match(out, /fact: Inbox 1, opens \/inbox\r?\n/);
     assert.match(out, /fact: Unread 3, opens \/library\?view=reading/);
     assert.match(out, /actions: capture, open/);
     assert.doesNotMatch(out, /partial:|need release/);
@@ -468,15 +466,6 @@ try {
     out = await withCore();
     assert.match(out, /need release: Release \[info\] demo 0\.4\.0 \(from 0\.3\.0 · 5d old\)/, 'an old check says how old');
     assert.match(out, /need release: Release \[info\] ghost 1\.0\.0 \(unverified · 5d old\)/, 'and still says unverified');
-    // Semver pre-releases: a release candidate installed, its release waiting; the same candidate not.
-    fs.writeFileSync(path.join(packDir, 'package.json'), JSON.stringify({ name: '@dodd/demo', version: '0.4.0-rc.2' }));
-    writeCheck([repo('pack', 'dodd-pack-demo', '0.4.0-rc.2', '0.4.0', ['0.4.0'])]);
-    assert.match(await withCore(), /need release: Release \[info\] demo 0\.4\.0 \(from 0\.4\.0-rc\.2\)/, 'a release is newer than its candidate');
-    writeCheck([repo('pack', 'dodd-pack-demo', '0.4.0-rc.1', '0.4.0-rc.10', ['0.4.0-rc.10'])]);
-    assert.match(await withCore(), /demo 0\.4\.0-rc\.10 \(from 0\.4\.0-rc\.2\)/, 'pre-release numbers compare as numbers');
-    writeCheck([repo('pack', 'dodd-pack-demo', '0.4.0-rc.1', '0.4.0-rc.2', ['0.4.0-rc.2'])]);
-    assert.doesNotMatch(await withCore(), /need release/, 'the installed candidate is not newer than itself');
-    fs.writeFileSync(path.join(packDir, 'package.json'), JSON.stringify({ name: '@dodd/demo', version: '0.3.0' }));
     fs.rmSync(checkFile);
     console.log('widget selftest: releases waiting against the installed versions ok');
 

@@ -9,8 +9,6 @@ param(
 # or with a relative one, has a workspace that cannot be read back, so it is left
 # running and counted. -All, or neither -Workspace nor DODD_HOME, stops every widget on
 # the machine. An explicit but empty -Workspace stops nothing.
-# A core that passes -Workspace (Dodd core 0.50.1 and later) scopes the stop an
-# update runs; an older core passes nothing, so the update's DODD_HOME decides.
 
 function Get-NormalPath([string]$Path) {
   # A quoted path ending in a backslash ("C:\ws\") reaches PowerShell as C:\ws" from cmd.

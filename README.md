@@ -97,9 +97,7 @@ its existing workspace settings.
 when `-Workspace` is not given). `-All`, or neither `-Workspace` nor `DODD_HOME`, stops every widget
 on the machine; an explicit but empty `-Workspace` stops nothing. A widget started without
 `-Workspace`, or with a relative one, is left running, because its workspace cannot be read back.
-`restart.cmd <path>` stops and starts the widget of that workspace. A core that passes the workspace
-when an update stops dashboard extensions (Dōdd core 0.50.1 and newer) scopes that stop; an older
-core runs `stop.ps1` without it, so the `DODD_HOME` of the update decides.
+`restart.cmd <path>` stops and starts the widget of that workspace.
 
 </details>
 
@@ -111,9 +109,7 @@ The pack's one contribution is a `startup`: the dashboard runs `start.cjs` when 
 module manifest's `stopEntry` (`stop.ps1`) is run by the core's update with the workspace's path,
 while the pack loads and declares the startup. The manifest lists the `.ps1`, `.cmd` and module
 manifest files as the contribution's `files`, so the installed identity covers the code the core
-runs. The core files and routes the widget reads are named under `x-core-internals`. A core older
-than 0.50.1 does not pass the workspace to the stop script (it would stop every widget on the
-machine); the gate keeps this pack off such a core.
+runs. The core files and routes the widget reads are named under `x-core-internals`.
 
 ## What it shows
 
@@ -179,8 +175,8 @@ its spot. Right-click offers Refresh, muting the failing jobs shown, and Exit.
 
 The widget reads the dashboard, not the agent, so Claude Code, Codex and Antigravity make no
 difference to it: it works the same whichever harness you use. It does not run on Linux or macOS,
-and the dashboard skips it there. `dodd.pack.yaml` declares `host.core: ">=0.60.0 <0.64.0"` and
-`platforms: [win32]`. The pack has been tested on core 0.60.0, a 0.61 development build and 0.63.0.
+and the dashboard skips it there. `dodd.pack.yaml` names the supported core versions (`host.core`)
+and `platforms: [win32]`. The self-tests run against the oldest supported core and the newest release.
 
 ## Reference
 
@@ -208,9 +204,8 @@ other widget, and is not replaced unless it was started with an explicit `-ApiUr
 `dodd-health.ps1 -Bind -Workspace <path> -ApiUrl <url>` prints the binding and stops such a stale
 widget without opening a window; the self-test uses it.
 
-A staging dashboard on its own port gets a widget too (earlier releases started the widget only at
-38472). Set `DODD_WIDGET=0` in the launcher's environment to keep the widget off at every port,
-staging included.
+A staging dashboard on its own port gets a widget too. Set `DODD_WIDGET=0` in the launcher's
+environment to keep the widget off at every port, staging included.
 
 The widget also checks that the dashboard on its port belongs to its workspace: the dashboard's
 `/api/workspace-config` names the `dodd.config.yaml` inside its workspace folder, and the widget
