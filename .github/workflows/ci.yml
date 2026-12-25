@@ -4,10 +4,10 @@ name: CI
 #
 # The widget is Windows-only. Its self-test skips elsewhere, so Ubuntu only checks the
 # Node entry's syntax and that skip. On Windows the self-test also runs the core's
-# ops/scripts/update-status.mjs, so every job checks out and installs the Dodd core at the tag
-# this release is tested against (every tag of host.core: v0.60.0 and v0.61.0). The core is public: its
-# checkout needs no key. The contract self-test runs on every runner (the gate takes the
-# platform as an input).
+# ops/scripts/update-status.mjs, so every job checks out and installs the Dodd core at the tags
+# this release is tested against: the oldest release of host.core and the newest released one in it.
+# The core is public: its checkout needs no key. The contract self-test runs on every runner
+# (the gate takes the platform as an input).
 
 on:
   pull_request:
@@ -63,7 +63,28 @@ jobs:
             node core/ops/scripts/leak-scan.mjs --root pack --require-denylist --history
           fi
 
+  # The core releases the checks run on: the oldest of host.core and the newest released one in it
+  # (scripts/core-matrix.mjs), so the next release needs no edit here.
+  cores:
+    name: Core versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.cores.outputs.list }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Self-test of the core list
+        run: node scripts/core-matrix.selftest.mjs
+      - name: Core list from host.core
+        id: cores
+        run: |
+          list="$(node scripts/core-matrix.mjs)"
+          echo "$list" | tee -a "$GITHUB_OUTPUT"
+
   checks:
+    needs: cores
     name: Checks (${{ matrix.os }}, Node ${{ matrix.node }}, core ${{ inputs.core-ref || matrix.core-ref }})
     strategy:
       fail-fast: false
@@ -71,7 +92,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         # 24 (the floor) and 26 (the current release), as in the Worktrees pack.
         node: [24, 26]
-        core-ref: [v0.60.0, v0.61.0]
+        core-ref: ${{ fromJSON(needs.cores.outputs.list) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     env:
