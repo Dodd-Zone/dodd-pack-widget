@@ -225,34 +225,11 @@ function Get-CoreVersion {
   try { return [string]((Get-Content -LiteralPath (Join-Path $CoreRoot 'package.json') -Raw) | ConvertFrom-Json).version } catch { return $null }
 }
 
-# -1, 0 or 1 for two release versions, by semver precedence: a leading v and any +build part
-# ignored, a -pre release before its release (0.52.0-rc.1 < 0.52.0), pre-release identifiers
-# compared one by one (numbers as numbers, below words). 0 when either cannot be read, so an
-# unreadable version never claims a release.
+# -1, 0 or 1 for two release versions (x.y.z, a leading v ignored). 0 when either cannot be
+# read, so an unreadable version never claims a release.
 function Compare-Version {
   param([string]$A, [string]$B)
-  try {
-    $a = ($A -replace '^v', '') -replace '\+.*$', ''
-    $b = ($B -replace '^v', '') -replace '\+.*$', ''
-    $pa = ''; $pb = ''
-    if ($a -match '^([^-]+)-(.+)$') { $a = $Matches[1]; $pa = $Matches[2] }
-    if ($b -match '^([^-]+)-(.+)$') { $b = $Matches[1]; $pb = $Matches[2] }
-    $c = ([version]$a).CompareTo([version]$b)
-    if ($c -ne 0) { return [Math]::Sign($c) }
-    if ($pa -eq $pb) { return 0 }
-    if (-not $pa) { return 1 }
-    if (-not $pb) { return -1 }
-    $xa = $pa.Split('.'); $xb = $pb.Split('.')
-    for ($i = 0; $i -lt [Math]::Min($xa.Count, $xb.Count); $i++) {
-      $na = $xa[$i] -match '^\d+$'; $nb = $xb[$i] -match '^\d+$'
-      if ($na -and $nb) { $c = ([long]$xa[$i]).CompareTo([long]$xb[$i]) }
-      elseif ($na) { $c = -1 }
-      elseif ($nb) { $c = 1 }
-      else { $c = [string]::CompareOrdinal($xa[$i], $xb[$i]) }
-      if ($c -ne 0) { return [Math]::Sign($c) }
-    }
-    return [Math]::Sign($xa.Count.CompareTo($xb.Count))
-  } catch { return 0 }
+  try { return ([version]($A -replace '^v', '')).CompareTo([version]($B -replace '^v', '')) } catch { return 0 }
 }
 
 # ops/scripts/update-status.mjs --json: the last update and CLI upgrade (and whether a later
@@ -479,13 +456,6 @@ function Get-Snapshot {
   return [pscustomobject]$snap
 }
 
-# The dashboard page for the inbox: its own page from core 0.52, the Tasks page before.
-function Get-InboxPath {
-  $v = Get-CoreVersion
-  if ($v -and (Compare-Version $v '0.52.0') -lt 0) { return '/tasks' }
-  return '/inbox'
-}
-
 function New-Tag { param([string]$Word, [string]$Tone, [string]$Glyph) [pscustomobject]@{ Word = $Word; Tone = $Tone; Glyph = $Glyph } }
 
 # One "Needs you" row. Group and Unit build the bar's short counts: a group with a Unit is
@@ -648,7 +618,7 @@ function Build-Model {
     $m.Pill = [pscustomobject]@{ Tag = $lead.Tag; Title = $title; Rest = $rest; RestItems = $restItems; Total = $total; Notice = $notice; Name = $lead.Title; Suffix = $suffix }
   }
 
-  if ($S.Triage.Inbox) { $m.Facts += [pscustomobject]@{ Text = "Inbox $($S.Triage.Inbox)"; Path = (Get-InboxPath) } }
+  if ($S.Triage.Inbox) { $m.Facts += [pscustomobject]@{ Text = "Inbox $($S.Triage.Inbox)"; Path = '/inbox' } }
   if ($S.Triage.Unread) { $m.Facts += [pscustomobject]@{ Text = "Unread $($S.Triage.Unread)"; Path = '/library?view=reading' } }
   if ($j.Muted -gt 0) { $m.Facts += [pscustomobject]@{ Text = "Muted $($j.Muted)"; Path = '/system' } }
   $m.Partial = @($S.Partial)
