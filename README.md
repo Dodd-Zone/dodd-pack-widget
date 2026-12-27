@@ -33,7 +33,7 @@ that shows how healthy a Dōdd workspace is, without opening the dashboard. Dōd
 <td width="50%" valign="top">
 <img src="docs/assets/icons/eye.svg" width="40" alt=""><br>
 <b>One click to the right page</b><br>
-<sub>Hover to open the card; each row opens its job, task list, Today or Review.</sub>
+<sub>Hover to open the card; each row opens its job, question, task list or lessons.</sub>
 </td>
 </tr>
 <tr>
@@ -52,13 +52,13 @@ that shows how healthy a Dōdd workspace is, without opening the dashboard. Dōd
 
 <div align="center">
 
-<img src="docs/assets/screens/bar.png" width="396" alt="The widget's bar with sample data: 4 need you, a Late tag with 2 tasks overdue, and 2 due today.">
+<img src="docs/assets/screens/bar.png" width="480" alt="The widget's bar with sample data: 9 need you, a Failed tag with Integration tests and 2 failed runs, and 8 more items.">
 
 <br>
 
-<img src="docs/assets/screens/card.png" width="396" alt="The widget's card with sample data: Needs you 2, with rows for 2 overdue tasks and 2 tasks due today, then the Quick capture field and the Open dashboard link.">
+<img src="docs/assets/screens/card.png" width="480" alt="The widget's card with sample data: the dashboard is up, and Needs you lists a failed job, a question about an outbox, 2 overdue tasks, 3 tasks due today and 2 lessons to review. Below are the inbox and unread counts and the buttons Quick capture and Open dashboard.">
 
-<sub>The bar at rest and the card it opens into, rendered from a test workspace with sample tasks.</sub>
+<sub>The bar at rest and the card it opens into, rendered from sample data.</sub>
 
 </div>
 
@@ -131,10 +131,10 @@ name. With the pointer on it, the bar opens into a card:
 | Part | What it shows | A click opens |
 | --- | --- | --- |
 | Header | the dashboard's state (Up, Down, Updating, Other workspace, Unconfirmed, Checking), its address and when it was read | |
-| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. Rows left out of the card are counted by row, not by thing: the card ends with `Show N remaining items in Today`, and its "Needs you" count is of rows too (23 overdue tasks are one row), so it can differ from the bar's total. A question takes the row's full width, up to two lines; its id is on the opened record. | the job (`/system?job=<id>`), Dōdd status, Today, the overdue or due-today task list, the lessons waiting for you (Lessons, Candidates) |
+| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. Rows left out of the card are counted by row, not by thing: the card ends with `Show N remaining items in Overview`, and its "Needs you" count is of rows too (23 overdue tasks are one row), so it can differ from the bar's total. A question takes the row's full width, up to two lines; its id is on the opened record. | the job (`/system?job=<id>`), the installed versions, the question, the overdue or due-today task list, the lessons waiting for you (Review) |
 | Facts | inbox notes, unread job reports, muted jobs | the inbox, the reading list, System |
 | Quick capture | a field that adds one note to the inbox; it keeps line breaks (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels). Only a widget bound to a workspace offers it. | |
-| Open dashboard | | Today |
+| Open dashboard | | Overview |
 
 <details>
 <summary><b>Failures, releases and what it reads and writes</b></summary>

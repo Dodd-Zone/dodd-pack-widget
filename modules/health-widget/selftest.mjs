@@ -126,8 +126,8 @@ try {
     assert.match(out, /pill: 8 need you \| Failed \[bad\] \| CI Sync \u00b7 3 failed runs \| 2 questions \| 1 overdue \| 1 today \| 3 to review\r?\n/);
     assert.match(out, /need job: Failed \[bad\] CI Sync \(3 failed runs\), opens \/system\?job=ci-sync\r?\n/);
     assert.doesNotMatch(out, /Off Job|Other Scheduler Job/);
-    assert.match(out, /need question: Question \[warn\] Ship the widget redesign\?, opens \/\r?\n/);
-    assert.match(out, /need question: Question \[warn\] Archive the old frames\?, opens \/\r?\n/);
+    assert.match(out, /need question: Question \[warn\] Ship the widget redesign\?, opens \/\?question=Q-1\r?\n/);
+    assert.match(out, /need question: Question \[warn\] Archive the old frames\?, opens \/\?question=Q-2\r?\n/);
     assert.match(out, /need overdue: Late \[warn\] 1 task overdue, opens \/tasks\?view=list&scope=overdue\r?\n/);
     assert.match(out, /need today: Today \[warn\] 1 task due today, opens \/tasks\?view=list&scope=due-today\r?\n/);
     assert.match(out, /need review: Review \[warn\] 3 lessons to review, opens \/library\/lessons\?tab=queue\r?\n/);
@@ -756,7 +756,8 @@ $form.Close()
     assert.ok(longBar.some((t) => t.endsWith('\u00b7 3 failed runs') && t.includes('\u2026')), `the name is cut, the count is not: ${longBar}`);
     answers['/api/jobs'] = Array.from({ length: 8 }, (_, i) => job(`j${i}`, `Job ${i}`, st({ consecutiveFailures: 8 - i, lastRun: { status: 'failed' } })));
     const card = textOf(shot.out, 'card.png');
-    assert.ok(card.includes('Show 4 remaining items in Today'), `the overflow link says what it counts: ${card}`);
+    assert.ok(card.includes('Show 4 remaining items in Overview'), `the overflow link says what it counts: ${card}`);
+    assert.ok(card.includes('Open Overview') && !card.some((t) => /Today/.test(t)), `the start page has its name: ${card}`);
     assert.ok(card.some((t) => /Could not read: tasks/.test(t)), 'the card names the failed source');
     // The long question: two lines at the row's full width (a short list, so it is among the rows shown).
     answers['/api/jobs'] = [job('j0', 'Job 0', st({ consecutiveFailures: 3, lastRun: { status: 'failed' } }))];
