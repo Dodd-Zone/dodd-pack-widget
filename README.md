@@ -33,7 +33,7 @@ that shows how healthy a Dōdd workspace is, without opening the dashboard. Dōd
 <td width="50%" valign="top">
 <img src="docs/assets/icons/eye.svg" width="40" alt=""><br>
 <b>One click to the right page</b><br>
-<sub>Hover to open the card; each row opens its job, task list, Today or Review.</sub>
+<sub>Hover to open the card; each row opens its job, task list, Overview or Review.</sub>
 </td>
 </tr>
 <tr>
@@ -76,8 +76,8 @@ dodd packs install widget         # shows what it would install; changes nothing
 dodd packs install widget --yes   # installs its newest release that fits the core
 ```
 
-Add the line it prints to `moduleRoots` in the workspace's `dodd.config.yaml`
-(`- ../packages/dodd-pack-widget/modules`) and run `dodd start`: the widget starts with the dashboard,
+The command adds the pack to `moduleRoots` in the workspace's `dodd.config.yaml` (on Dodd before
+0.66.1, add the line it prints yourself). Run `dodd start`: the widget starts with the dashboard,
 at whatever port it listens on (see [Ports and workspaces](#ports-and-workspaces)).
 
 <details>
@@ -106,8 +106,9 @@ on the machine; an explicit but empty `-Workspace` stops nothing. A widget start
 <img src="docs/assets/pack-dark.png" width="100%" alt="Health Widget pack: dodd packs install widget --yes, the core's gate, then its one contribution: health-widget, a Windows-only startup → the always-on-top bar and card, which read the local dashboard.">
 
 The pack's one contribution is a `startup`: the dashboard runs `start.cjs` when it starts, and the
-module manifest's `stopEntry` (`stop.ps1`) is run by the core's update with the workspace's path,
-while the pack loads and declares the startup. The manifest lists the `.ps1`, `.cmd` and module
+module manifest's `stopEntry` (`stop.ps1`) is run by the core with the workspace's path when it updates
+and when you stop the dashboard, while the pack loads and declares the startup. After a crash the
+widget stays and shows the dashboard as down. The manifest lists the `.ps1`, `.cmd` and module
 manifest files as the contribution's `files`, so the installed identity covers the code the core
 runs. The core files and routes the widget reads are named under `x-core-internals`.
 
@@ -131,10 +132,10 @@ name. With the pointer on it, the bar opens into a card:
 | Part | What it shows | A click opens |
 | --- | --- | --- |
 | Header | the dashboard's state (Up, Down, Updating, Other workspace, Unconfirmed, Checking), its address and when it was read | |
-| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. Rows left out of the card are counted by row, not by thing: the card ends with `Show N remaining items in Today`, and its "Needs you" count is of rows too (23 overdue tasks are one row), so it can differ from the bar's total. A question takes the row's full width, up to two lines; its id is on the opened record. | the job (`/system?job=<id>`), Dōdd status, Today, the overdue or due-today task list, the lessons waiting for you (Lessons, Candidates) |
-| Facts | inbox notes, unread job reports, muted jobs | the inbox, the reading list, System |
+| Needs you | up to six rows, most urgent first: a failed or rolled-back update, the scheduler off or a config error, failing or stuck jobs by name, questions waiting, overdue tasks, the scheduler paused, late jobs, releases newer than what is installed (blue: information, not a problem), tasks due today, lessons to review. Rows left out of the card are counted by row, not by thing: the card ends with `Show N remaining items in Today`, and its "Needs you" count is of rows too (23 overdue tasks are one row), so it can differ from the bar's total. A question takes the row's full width, up to two lines; its id is on the opened record. | the job (`/system?job=<id>`), System › Versions and updates, Overview, the overdue or due-today task list, the lesson candidates in Review |
+| Facts | inbox notes, unread job reports, muted jobs | the inbox, the unread reports in the Library, System |
 | Quick capture | a field that adds one note to the inbox; it keeps line breaks (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels). Only a widget bound to a workspace offers it. | |
-| Open dashboard | | Today |
+| Open dashboard | | Overview |
 
 <details>
 <summary><b>Failures, releases and what it reads and writes</b></summary>

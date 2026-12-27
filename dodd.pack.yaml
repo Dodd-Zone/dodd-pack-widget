@@ -13,8 +13,8 @@ requires:
   capabilities: []
 contributions:
   # The dashboard runs start.cjs when it starts. The module manifest's stopEntry (stop.ps1) is
-  # run by the core's update while this contribution is declared and active. The module manifest
-  # is listed because it names the stop script, which is code the core runs.
+  # run by the core when it updates and when the dashboard is stopped, while this contribution is
+  # declared and active. The module manifest is listed because it names the stop script, which is code the core runs.
   - id: health-widget
     type: startup
     entry: modules/health-widget/start.cjs
