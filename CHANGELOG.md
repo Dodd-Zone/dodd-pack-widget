@@ -4,6 +4,15 @@ Health Widget pack (`Dodd-Zone/dodd-pack-widget`).
 
 ## Unreleased
 
+## 0.4.8 (2026-12-27)
+
+- **Fixed:** A question opens itself in Review, and the card says Overview, the start page's name since Dodd 0.66
+- **Fixed:** The README names the pages of Dodd 0.66 and says when the widget closes
+
+### Upgrade notes
+
+None.
+
 ## 0.4.7 (2026-12-25)
 
 - **Fixed:** Quick capture keeps a long note whole, and due dates are right under every regional setting
