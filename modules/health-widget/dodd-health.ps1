@@ -22,8 +22,8 @@ param(
 # is a slim bar: the Dodd mark, the most urgent item by name (a failing job, a question, late
 # tasks) and short counts of the rest. With the pointer on it, it opens into a card in place;
 # one second after the pointer leaves, it closes again. The card lists "Needs you" (each row
-# opens the dashboard page for it: the job, the late tasks, Today for questions, Review for
-# lessons, Dodd status for a release or a failed update), inbox and unread counts, and two
+# opens the dashboard page for it: the job, the late tasks, Review for questions and lessons,
+# System > Versions for a release or a failed update), inbox and unread counts, and two
 # buttons: Quick capture and Open dashboard. A click on the bar does nothing.
 #
 # The dashboard starts this installed pack when it boots, on
@@ -554,7 +554,8 @@ function Build-Model {
   foreach ($q in @($S.Decisions | Where-Object { $_ })) {
     $title = if ($q.Question) { $q.Question } else { $q.Id }
     # The question gets the row's full width: its id is not shown here, the opened record has it.
-    $needs += New-Need 'question' (New-Tag 'Question' 'warn' $glyph.ask) $title '' '/' '' 'question' 'questions'
+    # /?question= opens the question itself: in Review since core 0.66, on the start page before.
+    $needs += New-Need 'question' (New-Tag 'Question' 'warn' $glyph.ask) $title '' ('/?question=' + [uri]::EscapeDataString($q.Id)) '' 'question' 'questions'
   }
   if ($S.Tasks -and $S.Tasks.Overdue -gt 0) {
     $needs += New-Need 'overdue' (New-Tag 'Late' 'warn' $glyph.clock) (Get-Plural $S.Tasks.Overdue 'task overdue' 'tasks overdue') '' '/tasks?view=list&scope=overdue' "$($S.Tasks.Overdue) overdue" '' '' $S.Tasks.Overdue
@@ -1118,11 +1119,11 @@ function New-Layout {
       $countTag = New-Tag "$count" 'warn' ''
       [void](Add-Tag $ops $cx ($y + 12) $countTag)
     }
-    $lt = 'Open Today'
+    $lt = 'Open Overview'
     $lw = Measure-Text $lt $fBody
     $rect = New-Object System.Drawing.RectangleF(($right - $lw - 14), $y, ($lw + 14), 24)
-    [void]$ops.Add(@{ K = 'link'; X = $right - $lw - 12; Y = (Get-TextTop $fBody ($y + 12)); T = $lt; F = $fBody; Id = 'today'; ChevX = $right - 3; ChevY = $y + 12 })
-    [void]$hits.Add([pscustomobject]@{ Id = 'today'; Rect = $rect; Action = 'open'; Path = '/' })
+    [void]$ops.Add(@{ K = 'link'; X = $right - $lw - 12; Y = (Get-TextTop $fBody ($y + 12)); T = $lt; F = $fBody; Id = 'overview'; ChevX = $right - 3; ChevY = $y + 12 })
+    [void]$hits.Add([pscustomobject]@{ Id = 'overview'; Rect = $rect; Action = 'open'; Path = '/' })
     $y += 28
   }
 
@@ -1169,8 +1170,8 @@ function New-Layout {
     $y += 34
   }
   if ($Model.More -gt 0) {
-    # Says what it counts and where it goes: the rows left out, in Today.
-    $mt = "Show $(Get-Plural $Model.More 'remaining item' 'remaining items') in Today"
+    # Says what it counts and where it goes: the rows left out, in Overview.
+    $mt = "Show $(Get-Plural $Model.More 'remaining item' 'remaining items') in Overview"
     $mw = Measure-Text $mt $fMono
     [void]$ops.Add(@{ K = 'link'; X = $pad; Y = (Get-TextTop $fMono ($y + 12)); T = $mt; F = $fMono; Id = 'more'; ChevX = $pad + $mw + 8; ChevY = $y + 12 })
     [void]$hits.Add([pscustomobject]@{ Id = 'more'; Rect = (New-Object System.Drawing.RectangleF(($pad - 4), $y, ($mw + 20), 24)); Action = 'open'; Path = '/' })
