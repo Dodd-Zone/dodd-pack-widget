@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/banner-phone-dark.svg">
-  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dōdd Health Widget pack. See what needs your attention from the Windows desktop.">
+  <img src="docs/assets/banner-dark.svg" width="100%" alt="Dodd Health Widget pack. See what needs your attention from the Windows desktop.">
 </picture>
 
 <p>
@@ -15,8 +15,8 @@
 
 </div>
 
-An optional pack for [Dōdd](https://github.com/Dodd-Zone/dodd): a small always-on-top Windows widget
-that shows how healthy a Dōdd workspace is, without opening the dashboard. Dōdd works without it.
+An optional pack for [Dodd](https://github.com/Dodd-Zone/dodd): a small always-on-top Windows widget
+that shows how healthy a Dodd workspace is, without opening the dashboard. Dodd works without it.
 
 **Contents:** [What you get](#what-you-get) · [Install](#install) · [How it plugs in](#how-it-plugs-in) ·
 [What it shows](#what-it-shows) · [Support](#support) · [Reference](#reference) · [Contributing](#contributing-and-security)
@@ -52,11 +52,11 @@ that shows how healthy a Dōdd workspace is, without opening the dashboard. Dōd
 
 <div align="center">
 
-<img src="docs/assets/screens/bar.png" width="480" alt="The widget's bar with sample data: 9 need you, a Failed tag with Integration tests and 2 failed runs, and 8 more items.">
+<img src="docs/assets/screens/bar.png" width="480" alt="The widget's bar with sample data: 9 need you, a Failed tag with Zoro walk tests and 2 failed runs, and 8 more items.">
 
 <br>
 
-<img src="docs/assets/screens/card.png" width="480" alt="The widget's card with sample data: the dashboard is up, and Needs you lists a failed job, a question about an outbox, 2 overdue tasks, 3 tasks due today and 2 lessons to review. Below are the inbox and unread counts and the buttons Quick capture and Open dashboard.">
+<img src="docs/assets/screens/card.png" width="480" alt="The widget's card with sample data: the dashboard is up, and Needs you lists a failed job, a question about waking Zoro, 2 overdue tasks, 3 tasks due today and 2 lessons to review. Below are the inbox and unread counts and the buttons Quick capture and Open dashboard.">
 
 <sub>The bar at rest and the card it opens into, rendered from sample data.</sub>
 
@@ -256,5 +256,5 @@ MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Dodd contributors.
 
 <div align="center">
 <br>
-<sub><a href="https://dodd.zone">dodd.zone</a> · A pack for the <a href="https://github.com/Dodd-Zone/dodd">Dōdd core</a> · MIT licensed</sub>
+<sub><a href="https://dodd.zone">dodd.zone</a> · A pack for the <a href="https://github.com/Dodd-Zone/dodd">Dodd core</a> · MIT licensed</sub>
 </div>
