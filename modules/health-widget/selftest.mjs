@@ -237,7 +237,7 @@ try {
     const rows = {
       // 11: as the dashboard starts it. 12 and 13: other ways to write the same. 14 and 15: no workspace to read back.
       11: `"${exe}"  -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "${file}" -Workspace "${wsA}" -ApiUrl "http://127.0.0.1:41000" -CoreRoot "C:\\core" -Node "C:\\Program Files\\nodejs\\node.exe"`,
-      12: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\\packs\\dodd-health.ps1 -Workspace ${wsB}`,
+      12: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\\packs\\dodd-health.ps1 -Workspace ${wsB}\\`,
       13: `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -f .\\dodd-health.ps1 -Workspace:"${wsC}"`,
       14: `powershell.exe -NoProfile -File "${file}" -Workspace .`,
       15: `powershell.exe -NoProfile -File "${file}"`,
@@ -253,6 +253,7 @@ try {
       27: `powershell.exe "find -File ${file} -Workspace ${wsA}"`,
       28: `powershell.exe -NoProfile -File C:\\tools\\measure.ps1 -Script "${file}" -Workspace "${wsA}"`,
       29: `powershell.exe -NoProfile -File "C:\\packs\\dodd-health.ps1.bak.ps1" -Workspace "${wsA}"`,
+      30: `powershell.exe -NoProfile -File C:\\tools\\measure.ps1 -File "${file}" -Workspace "${wsA}"`,
     };
     const calls = {
       a: `-Workspace ${psText(wsA)}`,
@@ -375,6 +376,7 @@ try {
     assert.equal(await started(''), '<none>', 'no workspace anywhere: the widget starts without one');
     assert.equal(await started('', 'C:\\Program Files (x86)\\my ws\\'), 'C:\\Program Files (x86)\\my ws', 'DODD_HOME is named on the command line');
     assert.equal(await started(' "C:\\ws\\"', 'C:\\other'), 'C:\\ws', 'a path goes before DODD_HOME');
+    assert.equal(await started('', '"C:\\my ws & more\\"'), 'C:\\my ws & more', 'a DODD_HOME that was set with quotes');
     console.log('widget selftest: start arguments ok');
 
     // 8. The dashboard's start plan binds the widget to its exact workspace and port, or skips
@@ -896,6 +898,7 @@ $form.Close()
         } else if (name === 'silent') mode['/api/jobs'] = 'late';
         else if (name === 'cut') mode['/api/jobs'] = 'half';
         else if (name === 'no-jobs') mode['/api/jobs'] = 'empty';
+        else if (name === 'broken') mode['/api/jobs'] = 'broken';
         return res.end('ok');
       }
       asked.push(req.url);
@@ -908,7 +911,7 @@ $form.Close()
         return res.write('{"paused":');
       }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-      return res.end(JSON.stringify(how === 'empty' ? [] : quiet[req.url]));
+      return res.end(JSON.stringify(how === 'empty' ? [] : how === 'broken' ? [job('odd', 'Odd', st({ lastRun: { status: 'running', startedAt: 'no date' } }))] : quiet[req.url]));
     });
     await new Promise((r) => slowServer.listen(0, '127.0.0.1', r));
     const driver = String.raw`
@@ -964,6 +967,27 @@ Show-Case cut $ms
 Set-Mode no-jobs
 foreach ($n in 1..20) { Tick $timer; $null = Run-Round }
 Show-Case no-jobs
+Set-Mode broken
+Update-View -ForceSlow
+$null = Run-Round
+Show-Case broken
+"lists asked again $(((Get-Date) - $script:slowAt).TotalSeconds -ge $SlowEverySeconds)"
+Set-Mode ok
+Invoke-Hit ([pscustomobject]@{ Action = 'retry' })
+"flash [$($script:flash.Id)]"
+$null = Run-Round
+Show-Case recovered
+"flash [$($script:flash.Id)]"
+Start-Sleep -Milliseconds 400
+$script:testInside = $true
+Tick $uiTimer
+"first step short $($script:animT -gt 0 -and $script:animT -lt 0.5)"
+$script:testInside = $false
+Run-For 1600
+$script:drag = @{ Start = [System.Windows.Forms.Cursor]::Position; Origin = $form.Location; Moved = $false }
+Tick $uiTimer
+"interval $($uiTimer.Interval)"
+$script:drag = $null
 Set-Mode closing
 Tick $timer
 Run-For 1500
@@ -1002,10 +1026,15 @@ $form.Close()
       assert.equal(cases.silent.state, 'down');
       assert.equal(cases.cut.state, 'down');
       assert.equal(cases['no-jobs'].state, 'up', 'a dashboard with no jobs is up');
-      // One each: first, slow (two more ticks start nothing), again and the one that was asked for twice, silent, cut, 20, closing.
-      assert.equal(asked.filter((u) => u === '/api/jobs').length, 27, 'one refresh at a time');
-      // The clock rests while the bar is closed; the open card and the arriving pointer make it fast.
-      assert.deepEqual([...text.matchAll(/^interval (\d+)/gm)].map((m) => Number(m[1])), [16, 100, 16]);
+      // An answer that the widget can't work with ends its refresh, not the next one.
+      assert.deepEqual([cases.broken.running, cases.recovered.state, cases.recovered.needs], [false, 'up', 6], 'after an error the next refresh works');
+      assert.match(text, /^lists asked again True/m, 'and asks for the lists again');
+      assert.deepEqual([...text.matchAll(/^flash \[(.*)\]/gm)].map((m) => m[1]), ['retry', ''], '"Checking" until the answer is there');
+      assert.match(text, /^first step short True/m, 'after a rest the card opens smoothly');
+      // One each: first, slow (two more ticks start nothing), again and the one that was asked for twice, silent, cut, 20, broken, recovered, closing.
+      assert.equal(asked.filter((u) => u === '/api/jobs').length, 29, 'one refresh at a time');
+      // The clock rests while the bar is closed; the open card, the arriving pointer and a drag make it fast.
+      assert.deepEqual([...text.matchAll(/^interval (\d+)/gm)].map((m) => Number(m[1])), [16, 100, 16, 16]);
       assert.ok(closed < 4000, `closing during a refresh does not wait for it (${closed} ms)`);
       await new Promise((r) => setTimeout(r, 500));
       assert.equal(open, 0, 'no request stays open');

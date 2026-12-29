@@ -97,7 +97,8 @@ its existing workspace settings.
 when `-Workspace` is not given). Without either it stops nothing and says so; `-All` stops every widget
 on the machine. `-List` stops nothing and names what the same call would stop. A widget started without
 `-Workspace`, or with a relative one, is left running unless you use `-All`, because its workspace cannot
-be read back. Short runs like `-Probe` or `-Render` are never stopped. `restart.cmd <path>` stops and
+be read back. Short runs like `-Probe` or `-Render` are never stopped. Only a widget started with
+`-File`, as every start file here does, is found. `restart.cmd <path>` stops and
 starts the widget of that workspace; it needs the path or `DODD_HOME`.
 
 </details>

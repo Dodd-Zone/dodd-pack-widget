@@ -5,7 +5,8 @@ rem The dashboard starts it itself when it boots (docs/widget.md); this is for b
 setlocal
 set "WS=%~1"
 rem Named on the command line, DODD_HOME too: stop.ps1 and restart.cmd find their widget by it.
-if not defined WS set "WS=%DODD_HOME%"
+rem Its own quotes, if it was set with them, would break the lines below.
+if not defined WS if defined DODD_HOME set "WS=%DODD_HOME:"=%"
 if not defined WS goto run
 rem A trailing backslash would escape the closing quote below (the widget reads C: as C:\).
 if "%WS:~-1%"=="\" set "WS=%WS:~0,-1%"

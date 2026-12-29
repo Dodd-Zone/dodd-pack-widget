@@ -1711,6 +1711,8 @@ function Step-View {
 
 function Stop-Round {
   if ($script:round -and $script:round.Update.Status) { Close-InstallStatus $script:round.Update.Status }
+  # Its lists are lost with it: the next refresh asks for them again.
+  if ($script:round -and $script:round.Lists) { $script:slowAt = [DateTime]::MinValue }
   $script:round = $null
 }
 

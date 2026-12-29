@@ -30,8 +30,8 @@ function Test-Widget([string]$CommandLine) {
   if ($CommandLine -notmatch $own) { return $false }
   $before = $Matches['before']
   $after = "$($Matches['after'])" -replace '"[^"]*"', '""'
-  # After -Command or -EncodedCommand the rest of the line is text, also when it says -File.
-  if ($before -match '(?i)\s-(?:c|co|com\w*|e|ec|en\w*)(?:\s|$)') { return $false }
+  # After -Command or -EncodedCommand the rest of the line is text, after another -File it belongs to that script.
+  if ($before -match '(?i)\s-(?:c|co|com\w*|e|ec|en\w*|f|fi|fil|file)(?:\s|$)') { return $false }
   return $after -notmatch '(?i)\s-(?:Probe|Render|Capture|Bind|CheckPaste|CheckHold)\b'
 }
 
