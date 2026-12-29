@@ -3,6 +3,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const DEFAULT_PORT = 38472;
+// Windows' own cmd and PowerShell, by their full paths.
+const SYSTEM32 = path.win32.join(process.env.SystemRoot || "C:\\Windows", "System32");
+const CMD = path.win32.join(SYSTEM32, "cmd.exe");
+const POWERSHELL = path.win32.join(SYSTEM32, "WindowsPowerShell", "v1.0", "powershell.exe");
 
 // The plan to start the widget, null when it is off (not Windows, DODD_WIDGET=0), or
 // { skip } when it cannot bind to this exact workspace and port. The widget watches the
@@ -25,8 +29,8 @@ function widgetPlan({ platform, env, coreRoot, workspace, moduleRoot, node, port
   const url = `http://127.0.0.1:${port}`;
   // The default port keeps the links the workspace configures (public URL, open.bat).
   const open = port === DEFAULT_PORT ? "" : ` -OpenUrl ${quote(url)}`;
-  const command = `start "" powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File ${quote(script)} -Workspace ${quote(workspace)} -ApiUrl ${quote(url)}${open} -CoreRoot ${quote(coreRoot)} -Node ${quote(node)}`;
-  return { command: "cmd.exe", args: ["/d", "/v:off", "/c", command] };
+  const command = `start "" ${quote(POWERSHELL)} -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File ${quote(script)} -Workspace ${quote(workspace)} -ApiUrl ${quote(url)}${open} -CoreRoot ${quote(coreRoot)} -Node ${quote(node)}`;
+  return { command: CMD, args: ["/d", "/v:off", "/c", command] };
 }
 
 exports.widgetPlan = widgetPlan;

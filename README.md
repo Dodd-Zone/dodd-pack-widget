@@ -94,10 +94,12 @@ installed core and run `modules\health-widget\start.cmd` with the workspace path
 its existing workspace settings.
 
 `modules\health-widget\stop.ps1 -Workspace <path>` stops only that workspace's widget (`DODD_HOME`
-when `-Workspace` is not given). `-All`, or neither `-Workspace` nor `DODD_HOME`, stops every widget
-on the machine; an explicit but empty `-Workspace` stops nothing. A widget started without
-`-Workspace`, or with a relative one, is left running, because its workspace cannot be read back.
-`restart.cmd <path>` stops and starts the widget of that workspace.
+when `-Workspace` is not given). Without either it stops nothing and says so; `-All` stops every widget
+on the machine. `-List` stops nothing and names what the same call would stop. A widget started without
+`-Workspace`, or with a relative one, is left running unless you use `-All`, because its workspace cannot
+be read back. Short runs like `-Probe` or `-Render` are never stopped. Only a widget started with
+`-File`, as every start file here does, is found. `restart.cmd <path>` stops and
+starts the widget of that workspace; it needs the path or `DODD_HOME`.
 
 </details>
 
@@ -148,6 +150,10 @@ says so whenever one failed, even when something else leads (`· could not read 
 workspace, the card wraps its explanation instead of cutting it to one line. With the dashboard down
 the card says where it was expected and, when the workspace has a `start.bat`, offers to copy the
 command that starts it; "Check again" reads at once.
+
+It reads in the background once a minute. What is on screen stays until the new answers are in; one that
+takes longer than five seconds (15 for the lists of tasks, inbox notes and lessons, which it reads every ten
+minutes) counts as not read. The window itself never waits for the dashboard.
 
 A release counts only while it is newer than the installed version. The release check runs once a
 day, so after an update its list still names releases that are now installed; the widget compares it
@@ -225,12 +231,12 @@ whatever answers.
 <br>
 
 `node modules/health-widget/selftest.mjs` drives the widget's `-Probe`, `-Capture`, `-CheckHold` and
-`-Render` modes against a stub dashboard on a free port. `dodd-health.ps1 -Render <folder>` draws the
-bar and the card of one snapshot to PNG files at their real pixel size, without a window;
-`-RenderScale 1.25` draws them as a 125% display shows them. It needs Windows and PowerShell 5.1 and
-skips elsewhere. Set `DODD_CORE_ROOT` to an installed core first: the self-test also runs the core's
-`ops/scripts/update-status.mjs`. The pack has no dependencies. CI runs it on Windows, and on Ubuntu to
-check that it skips.
+`-Render` modes against a stub dashboard on a free port, and the window's own code without showing
+it. `dodd-health.ps1 -Render <folder>` draws the bar and the card of one snapshot to PNG files at
+their real pixel size, without a window; `-RenderScale 1.25` draws them as a 125% display shows
+them. It needs Windows and PowerShell 5.1 and skips elsewhere. Set `DODD_CORE_ROOT` to an installed
+core first: the self-test also runs the core's `ops/scripts/update-status.mjs`. The pack has no
+dependencies. CI runs it on Windows, and on Ubuntu to check that it skips.
 
 `DODD_CORE_ROOT=<core> node scripts/contract.selftest.mjs` runs on every platform: it parses the
 manifest with the core's pack host, checks the gate on both sides of the core range and the platform,
