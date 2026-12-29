@@ -359,6 +359,24 @@ try {
     assert.deepEqual(await restart(' "C:\\"'), ['stop:C:', 'start:C:'], 'a drive root reaches stop.ps1 as C:, which it reads as C:\\');
     console.log('widget selftest: restart arguments ok');
 
+    // start.cmd names the workspace on the command line, DODD_HOME too, so that stop.ps1 finds that widget again.
+    // A copy runs beside a stand-in that only records its workspace and ends.
+    const sdir = path.join(scratch, 'start stub (x86)');
+    fs.mkdirSync(sdir);
+    fs.copyFileSync(path.join(path.dirname(SCRIPT), 'start.cmd'), path.join(sdir, 'start.cmd'));
+    fs.writeFileSync(path.join(sdir, 'dodd-health.ps1'), 'param([string]$Workspace = "<none>")\r\n[IO.File]::WriteAllText("$env:STUB_LOG.new", $Workspace)\r\nMove-Item -LiteralPath "$env:STUB_LOG.new" -Destination $env:STUB_LOG\r\n');
+    const started = async (argText, home = '') => {
+      const said = path.join(scratch, 'start.log');
+      fs.rmSync(said, { force: true });
+      await run('cmd.exe', ['/d', '/s', '/c', `""${path.join(sdir, 'start.cmd')}"${argText}"`], { windowsVerbatimArguments: true, env: { ...process.env, STUB_LOG: said, DODD_HOME: home } });
+      for (let i = 0; i < 300 && !fs.existsSync(said); i++) await new Promise((r) => setTimeout(r, 100));
+      return fs.readFileSync(said, 'utf8');
+    };
+    assert.equal(await started(''), '<none>', 'no workspace anywhere: the widget starts without one');
+    assert.equal(await started('', 'C:\\Program Files (x86)\\my ws\\'), 'C:\\Program Files (x86)\\my ws', 'DODD_HOME is named on the command line');
+    assert.equal(await started(' "C:\\ws\\"', 'C:\\other'), 'C:\\ws', 'a path goes before DODD_HOME');
+    console.log('widget selftest: start arguments ok');
+
     // 8. The dashboard's start plan binds the widget to its exact workspace and port, or skips
     // with a reason; it is never started for a port it cannot be given.
     const require = createRequire(import.meta.url);
