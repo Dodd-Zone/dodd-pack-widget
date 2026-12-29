@@ -8,9 +8,11 @@ rem A trailing backslash would escape the closing quote below (stop.ps1 reads C:
 if "%WS:~-1%"=="\" set "WS=%WS:~0,-1%"
 :run
 if not defined WS (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop.ps1"
+  "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop.ps1"
+  rem Without any workspace stop.ps1 stops nothing and says why: a second start would change nothing.
+  if errorlevel 1 exit /b 1
   call "%~dp0start.cmd"
 ) else (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop.ps1" -Workspace "%WS%"
+  "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop.ps1" -Workspace "%WS%"
   call "%~dp0start.cmd" "%WS%"
 )

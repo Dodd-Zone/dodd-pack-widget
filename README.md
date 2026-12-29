@@ -94,10 +94,11 @@ installed core and run `modules\health-widget\start.cmd` with the workspace path
 its existing workspace settings.
 
 `modules\health-widget\stop.ps1 -Workspace <path>` stops only that workspace's widget (`DODD_HOME`
-when `-Workspace` is not given). `-All`, or neither `-Workspace` nor `DODD_HOME`, stops every widget
-on the machine; an explicit but empty `-Workspace` stops nothing. A widget started without
-`-Workspace`, or with a relative one, is left running, because its workspace cannot be read back.
-`restart.cmd <path>` stops and starts the widget of that workspace.
+when `-Workspace` is not given). Without either it stops nothing and says so; `-All` stops every widget
+on the machine. `-List` stops nothing and names what the same call would stop. A widget started without
+`-Workspace`, or with a relative one, is left running unless you use `-All`, because its workspace cannot
+be read back. Short runs like `-Probe` or `-Render` are never stopped. `restart.cmd <path>` stops and
+starts the widget of that workspace; it needs the path or `DODD_HOME`.
 
 </details>
 
