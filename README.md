@@ -149,6 +149,10 @@ workspace, the card wraps its explanation instead of cutting it to one line. Wit
 the card says where it was expected and, when the workspace has a `start.bat`, offers to copy the
 command that starts it; "Check again" reads at once.
 
+It reads in the background once a minute. What is on screen stays until the new answers are in; one that
+takes longer than five seconds (15 for the lists of tasks, inbox notes and lessons, which it reads every ten
+minutes) counts as not read. The window itself never waits for the dashboard.
+
 A release counts only while it is newer than the installed version. The release check runs once a
 day, so after an update its list still names releases that are now installed; the widget compares it
 with the installed versions that the core's `ops/scripts/update-status.mjs` reports, and marks a
@@ -225,12 +229,12 @@ whatever answers.
 <br>
 
 `node modules/health-widget/selftest.mjs` drives the widget's `-Probe`, `-Capture`, `-CheckHold` and
-`-Render` modes against a stub dashboard on a free port. `dodd-health.ps1 -Render <folder>` draws the
-bar and the card of one snapshot to PNG files at their real pixel size, without a window;
-`-RenderScale 1.25` draws them as a 125% display shows them. It needs Windows and PowerShell 5.1 and
-skips elsewhere. Set `DODD_CORE_ROOT` to an installed core first: the self-test also runs the core's
-`ops/scripts/update-status.mjs`. The pack has no dependencies. CI runs it on Windows, and on Ubuntu to
-check that it skips.
+`-Render` modes against a stub dashboard on a free port, and the window's own code without showing
+it. `dodd-health.ps1 -Render <folder>` draws the bar and the card of one snapshot to PNG files at
+their real pixel size, without a window; `-RenderScale 1.25` draws them as a 125% display shows
+them. It needs Windows and PowerShell 5.1 and skips elsewhere. Set `DODD_CORE_ROOT` to an installed
+core first: the self-test also runs the core's `ops/scripts/update-status.mjs`. The pack has no
+dependencies. CI runs it on Windows, and on Ubuntu to check that it skips.
 
 `DODD_CORE_ROOT=<core> node scripts/contract.selftest.mjs` runs on every platform: it parses the
 manifest with the core's pack host, checks the gate on both sides of the core range and the platform,

@@ -3,7 +3,7 @@
 // dashboard on a free port, a scratch workspace, and the probe's text for each state.
 // The window itself is not drawn. Windows only (PowerShell 5.1); elsewhere it skips.
 //
-//   node modules/health-widget/selftest.mjs [part 1-4]
+//   node modules/health-widget/selftest.mjs [part 1-5]
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -23,11 +23,11 @@ if (process.platform !== 'win32') {
   process.exit(0);
 }
 
-// Four parts side by side, each a process with its own stub dashboard and scratch workspace: almost
+// Five parts side by side, each a process with its own stub dashboard and scratch workspace: almost
 // all of the time goes into starting PowerShell.
 const part = Number(process.argv[2] ?? 0);
 if (!part) {
-  const codes = await Promise.all([1, 2, 3, 4].map((n) => new Promise((resolve) => {
+  const codes = await Promise.all([1, 2, 3, 4, 5].map((n) => new Promise((resolve) => {
     spawn(process.execPath, [fileURLToPath(import.meta.url), String(n)], { stdio: 'inherit', windowsHide: true }).on('close', resolve);
   })));
   const failed = codes.flatMap((code, i) => (code === 0 ? [] : [i + 1]));
@@ -776,6 +776,157 @@ $form.Close()
     assert.ok(!foreignCard.some((t) => t.endsWith('\u2026')), 'and not cut');
     Object.assign(answers, clarity);
     console.log('widget selftest: clarity ok');
+  }
+
+  if (part === 5) {
+    // 17. The window never waits for the dashboard or for node: a refresh runs in the background. The window's
+    // own code again, never shown, its clocks ticked by hand, with a stand-in dashboard whose answers begin
+    // late or stop halfway, and an update-status.mjs that does not end.
+    const mode = {};
+    const asked = [];
+    let open = 0;
+    const slowWs = path.join(scratch, 'slow-ws');
+    const checkFile = path.join(slowWs, '.dodd', 'cache', 'updates', 'release-check.json');
+    fs.mkdirSync(path.dirname(checkFile), { recursive: true });
+    const slowCore = path.join(scratch, 'slow-core');
+    fs.mkdirSync(path.join(slowCore, 'ops', 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(slowCore, 'package.json'), '{"version":"1.0.0"}');
+    const nodePids = path.join(scratch, 'node-pids.txt');
+    fs.writeFileSync(path.join(slowCore, 'ops', 'scripts', 'update-status.mjs'), 'import fs from "node:fs";\nfs.appendFileSync(process.env.STUB_PIDS, process.pid + "\\n");\nsetTimeout(() => {}, 90_000);\n');
+    const quiet = { ...answers, '/api/workspace-config': { path: path.join(slowWs, 'dodd.config.yaml'), error: null } };
+    const slowServer = http.createServer((req, res) => {
+      if (req.url.startsWith('/set/')) {
+        for (const k of Object.keys(mode)) delete mode[k];
+        const name = req.url.slice(5);
+        if (name === 'slow' || name === 'closing') {
+          Object.assign(mode, { '/api/decisions': 'late', '/api/jobs/pause': 'half' });
+          // A new file, so node is asked again.
+          fs.writeFileSync(checkFile, JSON.stringify({ checkedAt: new Date().toISOString(), case: name, repos: [{ kind: 'core', name: 'dodd-core', current: '1.0.0', latest: '1.0.0', newer: [] }] }));
+        } else if (name === 'silent') mode['/api/jobs'] = 'late';
+        else if (name === 'cut') mode['/api/jobs'] = 'half';
+        else if (name === 'no-jobs') mode['/api/jobs'] = 'empty';
+        return res.end('ok');
+      }
+      asked.push(req.url);
+      const how = mode[req.url];
+      if (how === 'late' || how === 'half') {
+        open++;
+        req.socket.once('close', () => { open--; });
+        if (how === 'late') return undefined;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.write('{"paused":');
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(how === 'empty' ? [] : quiet[req.url]));
+    });
+    await new Promise((r) => slowServer.listen(0, '127.0.0.1', r));
+    const driver = String.raw`
+$hand = [System.Reflection.BindingFlags]'NonPublic,Instance'
+$script:longest = 0
+function Timed([scriptblock]$What) {
+  $w = [System.Diagnostics.Stopwatch]::StartNew(); $null = & $What
+  if ($w.ElapsedMilliseconds -gt $script:longest) { $script:longest = $w.ElapsedMilliseconds }
+}
+function Tick($Clock) { Timed { [void]$Clock.GetType().GetMethod('OnTick', $hand).Invoke($Clock, @([EventArgs]::Empty)) } }
+function Run-For([int]$Ms) { $w = [System.Diagnostics.Stopwatch]::StartNew(); while ($w.ElapsedMilliseconds -lt $Ms) { Start-Sleep -Milliseconds 15; Tick $uiTimer } }
+function Run-Round { $w = [System.Diagnostics.Stopwatch]::StartNew(); while ($script:round -and $w.Elapsed.TotalSeconds -lt 40) { Start-Sleep -Milliseconds 15; Tick $uiTimer }; return $w.ElapsedMilliseconds }
+function Set-Mode([string]$Name) { $null = Invoke-WebRequest -Uri "$ApiUrl/set/$Name" -UseBasicParsing }
+function Show-Case([string]$Label, [int]$Ms = 0) {
+  "case $Label state=$($script:model.State) needs=$(@($script:model.Needs).Count) partial=$(@($script:model.Partial) -join '+') running=$([bool]$script:round) ms=$Ms longest=$($script:longest) open=$($script:expanded -and $script:animT -ge 1)"
+  $script:longest = 0
+}
+Timed { [void]$form.GetType().GetMethod('OnShown', $hand).Invoke($form, @([EventArgs]::Empty)) }
+$timer.Stop(); $uiTimer.Stop()
+Show-Case shown
+$ms = Run-Round
+Show-Case first $ms
+Set-Mode slow
+Tick $timer
+Run-For 1500
+$script:testInside = $true
+Run-For 400
+Tick $timer
+Tick $timer
+Show-Case waiting
+"interval $($uiTimer.Interval)"
+$script:testInside = $false
+$ms = Run-Round
+Show-Case late $ms
+Run-For 1500
+"interval $($uiTimer.Interval)"
+[void]$form.GetType().GetMethod('OnMouseEnter', $hand).Invoke($form, @([EventArgs]::Empty))
+"interval $($uiTimer.Interval)"
+Set-Mode ok
+Tick $timer
+Update-View -ForceSlow
+Update-View -ForceSlow
+$null = Run-Round
+Show-Case again
+Set-Mode silent
+Tick $timer
+$ms = Run-Round
+Show-Case silent $ms
+Set-Mode cut
+Tick $timer
+$ms = Run-Round
+Show-Case cut $ms
+Set-Mode no-jobs
+foreach ($n in 1..20) { Tick $timer; $null = Run-Round }
+Show-Case no-jobs
+Set-Mode closing
+Tick $timer
+Run-For 1500
+Show-Case closing
+[Console]::Out.Flush()
+$form.Close()
+`;
+    const windowAnchors = ['$inside = $form.Bounds.Contains([System.Windows.Forms.Cursor]::Position)', '[void]$form.ShowDialog()'];
+    const source = fs.readFileSync(SCRIPT, 'utf8');
+    for (const a of windowAnchors) assert.ok(source.includes(a), 'the window code still has: ' + a);
+    const slowDir = path.join(scratch, 'slow');
+    fs.mkdirSync(slowDir);
+    fs.writeFileSync(path.join(slowDir, 'dodd-health.ps1'), source.replace(windowAnchors[0], () => '$inside = [bool]$script:testInside').replace(windowAnchors[1], () => driver));
+    const slowUrl = urlOf(slowServer);
+    let text = '';
+    let closing = 0;
+    const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(slowDir, 'dodd-health.ps1'), '-Workspace', slowWs, '-ApiUrl', slowUrl, '-CoreRoot', slowCore, '-Node', process.execPath], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, STUB_PIDS: nodePids } });
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => { text += d; if (!closing && text.includes('case closing')) closing = Date.now(); });
+    const guard = setTimeout(() => child.kill(), 180_000);
+    try {
+      await new Promise((r) => child.once('close', r));
+      const closed = Date.now() - closing;
+      const cases = Object.fromEntries([...text.matchAll(/^case (\S+) state=(\S+) needs=(\d+) partial=(.*?) running=(\S+) ms=(\d+) longest=(\d+) open=(\S+)/gm)]
+        .map((m) => [m[1], { state: m[2], needs: Number(m[3]), partial: m[4], running: m[5] === 'True', ms: Number(m[6]), longest: Number(m[7]), open: m[8] === 'True' }]));
+      assert.ok(cases.closing, 'the window code ran to its end: ' + text);
+      // Each limit is five seconds and more, so a step that waited would be far above this.
+      for (const [name, c] of Object.entries(cases)) assert.ok(c.longest < 1500, `no step of the window waits (${name}: ${c.longest} ms)`);
+      assert.equal(cases.shown.state, 'checking', 'the window is there before the first answer');
+      assert.deepEqual([cases.first.state, cases.first.needs, cases.first.partial], ['up', 6, ''], 'then the numbers appear');
+      assert.deepEqual([cases.waiting.state, cases.waiting.needs, cases.waiting.partial, cases.waiting.running], ['up', 6, '', true], 'the old picture stays while an answer is missing');
+      assert.equal(cases.waiting.open, true, 'and the card opens as usual');
+      assert.deepEqual([cases.late.state, cases.late.needs, cases.late.partial], ['up', 4, 'scheduler+installed versions+decisions'], 'late answers are named');
+      for (const name of ['late', 'silent', 'cut']) assert.ok(cases[name].ms < 7000, `${name}: the refresh ends after the limit of its answers (${cases[name].ms} ms)`);
+      assert.deepEqual([cases.again.state, cases.again.partial], ['up', 'installed versions'], 'the next refresh has the answers again; node is asked again later');
+      assert.equal(cases.silent.state, 'down');
+      assert.equal(cases.cut.state, 'down');
+      assert.equal(cases['no-jobs'].state, 'up', 'a dashboard with no jobs is up');
+      // One each: first, slow (two more ticks start nothing), again and the one that was asked for twice, silent, cut, 20, closing.
+      assert.equal(asked.filter((u) => u === '/api/jobs').length, 27, 'one refresh at a time');
+      // The clock rests while the bar is closed; the open card and the arriving pointer make it fast.
+      assert.deepEqual([...text.matchAll(/^interval (\d+)/gm)].map((m) => Number(m[1])), [16, 100, 16]);
+      assert.ok(closed < 4000, `closing during a refresh does not wait for it (${closed} ms)`);
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(open, 0, 'no request stays open');
+      const pids = fs.readFileSync(nodePids, 'utf8').trim().split('\n').map(Number);
+      assert.equal(pids.length, 2, 'node was asked once for each new file');
+      for (const pid of pids) assert.throws(() => process.kill(pid, 0), 'the node that did not answer was ended');
+      console.log(`widget selftest: refresh in the background ok (longest step ${Math.max(...Object.values(cases).map((c) => c.longest))} ms)`);
+    } finally {
+      clearTimeout(guard);
+      slowServer.closeAllConnections();
+      slowServer.close();
+    }
   }
 } finally {
   server.close();
