@@ -14,4 +14,4 @@ summary: "`stop.ps1` stops only what you name: a workspace, or every widget with
 
 ## Upgrade steps
 
-If you call `stop.ps1` without a workspace to stop every widget, add `-All`. Stopping the dashboard and updating Dodd work as before.
+- **After:** if you call `stop.ps1` without a workspace to stop every widget, add `-All`. Stopping the dashboard and updating Dodd work as before.
