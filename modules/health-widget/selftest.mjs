@@ -3,7 +3,7 @@
 // dashboard on a free port, a scratch workspace, and the probe's text for each state.
 // The window itself is not drawn. Windows only (PowerShell 5.1); elsewhere it skips.
 //
-//   node modules/health-widget/selftest.mjs [part 1-4]
+//   node modules/health-widget/selftest.mjs [part 1-5]
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -23,17 +23,20 @@ if (process.platform !== 'win32') {
   process.exit(0);
 }
 
-// Four parts side by side, each a process with its own stub dashboard and scratch workspace: almost
+// Five parts side by side, each a process with its own stub dashboard and scratch workspace: almost
 // all of the time goes into starting PowerShell.
 const part = Number(process.argv[2] ?? 0);
 if (!part) {
-  const codes = await Promise.all([1, 2, 3, 4].map((n) => new Promise((resolve) => {
+  const codes = await Promise.all([1, 2, 3, 4, 5].map((n) => new Promise((resolve) => {
     spawn(process.execPath, [fileURLToPath(import.meta.url), String(n)], { stdio: 'inherit', windowsHide: true }).on('close', resolve);
   })));
   const failed = codes.flatMap((code, i) => (code === 0 ? [] : [i + 1]));
   console.log(failed.length ? `widget selftest: part ${failed.join(', ')} failed` : 'widget selftest: ok');
   process.exit(failed.length ? 1 : 0);
 }
+
+// Everything started here gets its workspace and address from the test, never from this computer's own setup.
+for (const k of ['DODD_HOME', 'DODD_DASHBOARD_URL']) delete process.env[k];
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dodd-health.ps1');
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -213,67 +216,128 @@ try {
   }
 
   if (part === 2) {
-    // 6. stop.ps1 stops only its own workspace's widget. Stand-in widgets (a sleeping
-    // dodd-health.ps1 in the scratch folder) for two workspaces and one without -Workspace;
-    // a real widget elsewhere on the machine never matches the scratch workspaces.
+    // 6. stop.ps1 stops only its own workspace's widget. Which processes it chooses is tested with the real
+    // script and made-up process rows: in a copy, the one call that reads the processes and the one that ends
+    // them are swapped for stand-ins, so no real process can be reached.
+    const stopScript = path.join(path.dirname(SCRIPT), 'stop.ps1');
+    let choice = fs.readFileSync(stopScript, 'utf8');
+    for (const [real, standIn] of [['Get-CimInstance', 'Read-MadeUpRows'], ['Stop-Process', 'Write-Ended']]) {
+      assert.equal(choice.split(real).length, 2, `stop.ps1 calls ${real} once`);
+      choice = choice.replace(real, standIn);
+    }
+    assert.doesNotMatch(choice, /taskkill|\.Kill\(|Terminate|Get-Process|Win32_Process\)/i, 'and has no other way to end one');
+    const choiceScript = path.join(scratch, 'stop-choice.ps1');
+    fs.writeFileSync(choiceScript, choice);
+    const psText = (t) => `'${t.replaceAll("'", "''")}'`;
+    const wsA = path.join(scratch, 'ws a');
+    const wsB = path.join(scratch, 'wsB');
+    const wsC = path.join(scratch, 'wsC');
+    const file = 'C:\\packs\\my pack\\dodd-health.ps1';
+    const exe = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+    const rows = {
+      // 11: as the dashboard starts it. 12 and 13: other ways to write the same. 14 and 15: no workspace to read back.
+      11: `"${exe}"  -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "${file}" -Workspace "${wsA}" -ApiUrl "http://127.0.0.1:41000" -CoreRoot "C:\\core" -Node "C:\\Program Files\\nodejs\\node.exe"`,
+      12: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\\packs\\dodd-health.ps1 -Workspace ${wsB}\\`,
+      13: `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -f .\\dodd-health.ps1 -Workspace:"${wsC}"`,
+      14: `powershell.exe -NoProfile -File "${file}" -Workspace .`,
+      15: `powershell.exe -NoProfile -File "${file}"`,
+      // A folder's name is not a switch.
+      16: `powershell.exe -File "${file}" -Workspace "C:\\my -Render folder"`,
+      // Never a widget: its short runs, and programs that only mention the file.
+      21: `powershell.exe -NoProfile -File "${file}" -Probe -Workspace "${wsA}"`,
+      22: `powershell.exe -NoProfile -File "${file}" -Render C:\\out -Workspace "${wsA}"`,
+      23: `powershell.exe -NoProfile -File "${file}" -Workspace "${wsA}" -Capture "a note"`,
+      24: `powershell.exe -NoProfile -File "${file}" -Bind -Workspace "${wsA}"`,
+      25: `powershell.exe -NoProfile -Command "Get-Content '${file}' # -Workspace ${wsA}"`,
+      26: `powershell.exe -NoProfile -Command Write-Output -File "${file}" -Workspace "${wsA}"`,
+      27: `powershell.exe "find -File ${file} -Workspace ${wsA}"`,
+      28: `powershell.exe -NoProfile -File C:\\tools\\measure.ps1 -Script "${file}" -Workspace "${wsA}"`,
+      29: `powershell.exe -NoProfile -File "C:\\packs\\dodd-health.ps1.bak.ps1" -Workspace "${wsA}"`,
+      30: `powershell.exe -NoProfile -File C:\\tools\\measure.ps1 -File "${file}" -Workspace "${wsA}"`,
+    };
+    const calls = {
+      a: `-Workspace ${psText(wsA)}`,
+      // What restart.cmd "C:\ws\" used to hand over: the escaped quote ends up in the value.
+      b: `-Workspace ${psText(wsB + '"')}`,
+      c: `-Workspace ${psText(wsC + '\\')}`,
+      scratch: `-Workspace ${psText(scratch)}`,
+      switchInName: "-Workspace 'C:\\my -Render folder'",
+      home: ['', wsB],
+      none: '',
+      empty: "-Workspace ''",
+      emptyHome: ["-Workspace ''", wsB],
+      noneList: '-List',
+      all: '-All',
+      listA: `-List -Workspace ${psText(wsA)}`,
+      listAll: '-List -All',
+    };
+    const command = [
+      `function Read-MadeUpRows { ${Object.entries(rows).map(([id, line]) => `[pscustomobject]@{ ProcessId = ${id}; CommandLine = ${psText(line)} }`).join('; ')} }`,
+      'function Write-Ended { [CmdletBinding()] param([int]$Id, [switch]$Force) "ended $Id" }',
+      ...Object.entries(calls).flatMap(([name, call]) => {
+        const [args, home] = [call].flat();
+        return [`"== ${name}"`, `$env:DODD_HOME = ${psText(home ?? '')}; $global:LASTEXITCODE = 0`, `& ${psText(choiceScript)} ${args} 2>&1 | ForEach-Object { "$_" }`, '"code $LASTEXITCODE"'];
+      }),
+    ].join('\n');
+    const chooser = path.join(scratch, 'choose.ps1');
+    fs.writeFileSync(chooser, '\ufeff' + command);
+    const said = Object.fromEntries((await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', chooser], { encoding: 'utf8' })).stdout
+      .split(/^== /m).slice(1).map((t) => {
+        const [name, ...lines] = t.trim().split(/\r?\n/);
+        return [name, { ended: lines.flatMap((l) => l.match(/^ended (\d+)/)?.[1] ?? []).map(Number), listed: lines.flatMap((l) => l.match(/^would stop process (\d+)/)?.[1] ?? []).map(Number), code: Number(lines.at(-1).slice(5)), text: lines.join(' ') }];
+      }));
+    assert.deepEqual(Object.keys(said), Object.keys(calls), 'every call ran');
+    for (const [name, ids] of Object.entries({ a: [11], b: [12], c: [13], scratch: [], switchInName: [16], home: [12] })) {
+      assert.deepEqual([said[name].ended, said[name].code], [ids, 0], name);
+      assert.match(said[name].text, new RegExp(`stopped ${ids.length} widget process\\(es\\) for workspace .*; left 2 widget\\(s\\) started without an absolute -Workspace`), name);
+    }
+    // Without a workspace nothing stops, and it says so and how. An explicit empty one does not fall back to DODD_HOME.
+    for (const [name, why] of [['none', /no workspace given \(-Workspace or DODD_HOME\); nothing stopped \(use -All/], ['noneList', /no workspace given/], ['empty', /-Workspace is empty; nothing stopped \(use -All/], ['emptyHome', /-Workspace is empty/]]) {
+      assert.deepEqual([said[name].ended, said[name].listed, said[name].code], [[], [], 1], `${name}: nothing stops`);
+      assert.match(said[name].text, why, name);
+    }
+    assert.deepEqual(said.all.ended, [11, 12, 13, 14, 15, 16], '-All: every widget, and only widgets');
+    assert.deepEqual([said.listA.listed, said.listA.ended], [[11], []], '-List names and ends nothing');
+    assert.deepEqual([said.listAll.listed, said.listAll.ended], [[11, 12, 13, 14, 15, 16], []]);
+    assert.match(said.listA.text, /nothing stopped, would stop 1 widget process/);
+    console.log('widget selftest: the choice of what to stop ok');
+
+    // The same with real processes, only listed: stand-in widgets (a sleeping dodd-health.ps1 in the scratch
+    // folder), one of its short runs and a PowerShell that only mentions the name.
     const fakeDir = path.join(scratch, 'fake');
     fs.mkdirSync(fakeDir);
     const fake = path.join(fakeDir, 'dodd-health.ps1');
-    fs.writeFileSync(fake, 'param([string]$Workspace = "", [string]$ApiUrl = "", [string]$CoreRoot = "", [string]$Node = "")\r\nStart-Sleep -Seconds 120\r\n');
-    const wsA = path.join(scratch, 'ws a');
-    const wsB = path.join(scratch, 'wsB');
+    fs.writeFileSync(fake, 'param([string]$Workspace = "", [string]$ApiUrl = "", [string]$CoreRoot = "", [string]$Node = "", [switch]$Probe)\r\nStart-Sleep -Seconds 120\r\n');
     const ps = (args, verbatim = false) => spawn('powershell.exe', args, { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: verbatim });
-    const wsC = path.join(scratch, 'wsC');
     const widgets = {
       // Quoted the way the dashboard's start.cjs quotes it (this path has a space).
       a: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, '-Workspace', `"${wsA}"`], true),
       b: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake, '-Workspace', wsB]),
-      c: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `"${fake}"`, `-Workspace:"${wsC}"`], true),
-      // start.cmd . from the scratch folder: relative, so its workspace cannot be read back.
-      rel: spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake, '-Workspace', '.'], { cwd: scratch, stdio: 'ignore', windowsHide: true }),
       none: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake]),
+      probe: ps(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fake, '-Probe', '-Workspace', wsA]),
+      mention: ps(['-NoProfile', '-Command', `Start-Sleep -Seconds 120 # ${fake} -Workspace ${wsA}`]),
     };
     const alive = (child) => { try { process.kill(child.pid, 0); return true; } catch { return false; } };
     const pause = () => new Promise((r) => setTimeout(r, 500));
     try {
       await new Promise((r) => setTimeout(r, 1500));
-      const stopScript = path.join(path.dirname(SCRIPT), 'stop.ps1');
-      const stop = async (args, opts = {}) => (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stopScript, ...args], { encoding: 'utf8', ...opts })).stdout;
-      let out = await stop(['-Workspace', wsA]);
-      assert.match(out, /stopped 1 widget process\(es\) for workspace /);
-      assert.match(out, /left \d+ widget\(s\) started without an absolute -Workspace/);
+      const stop = async (args) => (await run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', stopScript, ...args], { encoding: 'utf8' })).stdout;
+      const listed = (text) => [...text.matchAll(/^would stop process (\d+)/gm)].map((m) => Number(m[1]));
+      assert.deepEqual(listed(await stop(['-List', '-Workspace', wsA])), [widgets.a.pid], 'only the widget of workspace A');
       await pause();
-      assert.equal(alive(widgets.a), false, 'the workspace A widget is stopped');
-      for (const k of ['b', 'c', 'rel', 'none']) assert.equal(alive(widgets[k]), true, `widget ${k} keeps running`);
-      // An explicit empty -Workspace stops nothing (it must not fall back to every widget).
-      await assert.rejects(stop(['-Workspace', '']), {
-        code: 1,
-        stderr: /-Workspace\s+is\s+empty;\s+nothing\s+stopped/,
-      });
-      await pause();
-      for (const k of ['b', 'c', 'rel', 'none']) assert.equal(alive(widgets[k]), true, `widget ${k} survives an empty -Workspace`);
-      // What restart.cmd "C:\ws\" used to hand over: the escaped quote ends up in the value.
-      out = await stop(['-Workspace', `${wsB}"`]);
-      assert.match(out, /stopped 1 widget process\(es\)/);
-      await pause();
-      assert.equal(alive(widgets.b), false, 'a stray quote still names workspace B');
-      // -Workspace:"path" on the widget's command line, a trailing backslash on the stop's.
-      out = await stop(['-Workspace', `${wsC}\\`]);
-      assert.match(out, /stopped 1 widget process\(es\)/);
-      await pause();
-      assert.equal(alive(widgets.c), false, 'the -Workspace: form is matched');
-      // Run from the folder the relative widget started in: still not matched.
-      out = await stop(['-Workspace', scratch], { cwd: scratch });
-      assert.match(out, /stopped 0 widget process\(es\)/);
-      await pause();
-      assert.equal(alive(widgets.rel), true, 'a relative -Workspace is never matched');
-      assert.equal(alive(widgets.none), true);
+      for (const [k, child] of Object.entries(widgets)) assert.equal(alive(child), true, `-List leaves ${k} running`);
+      // Really stopped only on a build machine, where nobody's widget runs.
+      if (process.env.CI) {
+        assert.match(await stop(['-Workspace', wsA]), /stopped 1 widget process\(es\) for workspace /);
+        await pause();
+        assert.equal(alive(widgets.a), false, 'the workspace A widget is stopped');
+        for (const k of ['b', 'none', 'probe', 'mention']) assert.equal(alive(widgets[k]), true, `${k} keeps running`);
+      }
     } finally {
-      // Wait for each to exit: the relative one holds the scratch folder as its directory.
       await Promise.all(Object.values(widgets).map((child) => (child.exitCode !== null || child.signalCode !== null)
         ? null : new Promise((r) => { child.once('exit', r); child.kill(); })));
     }
-    console.log('widget selftest: workspace-scoped stop ok');
+    console.log(`widget selftest: workspace-scoped stop ok${process.env.CI ? '' : ' (listed only)'}`);
 
     // 7. restart.cmd hands stop.ps1 and start.cmd a clean workspace, and works without one.
     // A copy runs beside stubs that only record their arguments, so no widget starts or stops.
@@ -281,19 +345,39 @@ try {
     fs.mkdirSync(rdir);
     fs.copyFileSync(path.join(path.dirname(SCRIPT), 'restart.cmd'), path.join(rdir, 'restart.cmd'));
     const log = path.join(scratch, 'restart.log');
-    fs.writeFileSync(path.join(rdir, 'stop.ps1'), 'param([string]$Workspace = "<none>")\r\nAdd-Content -LiteralPath $env:STUB_LOG -Value "stop:$Workspace"\r\n');
+    fs.writeFileSync(path.join(rdir, 'stop.ps1'), 'param([string]$Workspace = "<none>")\r\nAdd-Content -LiteralPath $env:STUB_LOG -Value "stop:$Workspace"\r\nexit [int]$env:STUB_STOP_CODE\r\n');
     fs.writeFileSync(path.join(rdir, 'start.cmd'), '@echo off\r\n>>"%STUB_LOG%" echo start:%~1\r\n');
-    const restart = async (argText) => {
+    const restart = async (argText, env = {}) => {
       fs.rmSync(log, { force: true });
-      await run('cmd.exe', ['/d', '/s', '/c', `""${path.join(rdir, 'restart.cmd')}"${argText}"`], { windowsVerbatimArguments: true, env: { ...process.env, STUB_LOG: log } });
+      await run('cmd.exe', ['/d', '/s', '/c', `""${path.join(rdir, 'restart.cmd')}"${argText}"`], { windowsVerbatimArguments: true, env: { ...process.env, STUB_LOG: log, STUB_STOP_CODE: '0', ...env } }).catch((e) => { if (e.code !== 1) throw e; });
       return fs.readFileSync(log, 'utf8').trim().split(/\r?\n/);
     };
     assert.deepEqual(await restart(''), ['stop:<none>', 'start:'], 'no argument: both run, without a workspace');
+    assert.deepEqual(await restart('', { STUB_STOP_CODE: '1' }), ['stop:<none>'], 'a stop that had no workspace ends the restart');
     assert.deepEqual(await restart(' ""'), ['stop:<none>', 'start:'], 'an empty argument counts as none');
     assert.deepEqual(await restart(' "C:\\ws\\"'), ['stop:C:\\ws', 'start:C:\\ws'], 'a trailing backslash is dropped');
     assert.deepEqual(await restart(' "C:\\Program Files (x86)\\my ws"'), ['stop:C:\\Program Files (x86)\\my ws', 'start:C:\\Program Files (x86)\\my ws']);
     assert.deepEqual(await restart(' "C:\\"'), ['stop:C:', 'start:C:'], 'a drive root reaches stop.ps1 as C:, which it reads as C:\\');
     console.log('widget selftest: restart arguments ok');
+
+    // start.cmd names the workspace on the command line, DODD_HOME too, so that stop.ps1 finds that widget again.
+    // A copy runs beside a stand-in that only records its workspace and ends.
+    const sdir = path.join(scratch, 'start stub (x86)');
+    fs.mkdirSync(sdir);
+    fs.copyFileSync(path.join(path.dirname(SCRIPT), 'start.cmd'), path.join(sdir, 'start.cmd'));
+    fs.writeFileSync(path.join(sdir, 'dodd-health.ps1'), 'param([string]$Workspace = "<none>")\r\n[IO.File]::WriteAllText("$env:STUB_LOG.new", $Workspace)\r\nMove-Item -LiteralPath "$env:STUB_LOG.new" -Destination $env:STUB_LOG\r\n');
+    const started = async (argText, home = '') => {
+      const said = path.join(scratch, 'start.log');
+      fs.rmSync(said, { force: true });
+      await run('cmd.exe', ['/d', '/s', '/c', `""${path.join(sdir, 'start.cmd')}"${argText}"`], { windowsVerbatimArguments: true, env: { ...process.env, STUB_LOG: said, DODD_HOME: home } });
+      for (let i = 0; i < 300 && !fs.existsSync(said); i++) await new Promise((r) => setTimeout(r, 100));
+      return fs.readFileSync(said, 'utf8');
+    };
+    assert.equal(await started(''), '<none>', 'no workspace anywhere: the widget starts without one');
+    assert.equal(await started('', 'C:\\Program Files (x86)\\my ws\\'), 'C:\\Program Files (x86)\\my ws', 'DODD_HOME is named on the command line');
+    assert.equal(await started(' "C:\\ws\\"', 'C:\\other'), 'C:\\ws', 'a path goes before DODD_HOME');
+    assert.equal(await started('', '"C:\\my ws & more\\"'), 'C:\\my ws & more', 'a DODD_HOME that was set with quotes');
+    console.log('widget selftest: start arguments ok');
 
     // 8. The dashboard's start plan binds the widget to its exact workspace and port, or skips
     // with a reason; it is never started for a port it cannot be given.
@@ -306,6 +390,15 @@ try {
     const stock = cmdOf(widgetPlan({ ...base, port: 38472 }));
     assert.match(stock, new RegExp(`-Workspace "${ws.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}" -ApiUrl "http://127\\.0\\.0\\.1:38472" -CoreRoot`));
     assert.doesNotMatch(stock, /-OpenUrl/, 'the default port keeps the configured links');
+    // Windows' own PowerShell and cmd are named by their full paths, here and in the files for a start by hand.
+    const system32 = path.join(process.env.SystemRoot, 'System32');
+    assert.ok(stock.startsWith(`start "" "${path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')}" -NoProfile`), stock);
+    assert.equal(widgetPlan({ ...base, port: 38472 }).command, path.join(system32, 'cmd.exe'));
+    for (const name of ['start.cmd', 'restart.cmd']) {
+      const text = fs.readFileSync(path.join(path.dirname(SCRIPT), name), 'utf8');
+      assert.equal(text.match(/powershell/gi).length, 4, `${name}: two calls, each with folder and file`);
+      assert.equal(text.split('"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile').length, 3, `${name}: both by the full path`);
+    }
     const custom = cmdOf(widgetPlan({ ...base, port: 41234 }));
     assert.match(custom, /-ApiUrl "http:\/\/127\.0\.0\.1:41234" -OpenUrl "http:\/\/127\.0\.0\.1:41234" -CoreRoot/);
     for (const bad of [0, 65536, 1.5, Number.NaN, '41234', undefined]) {
@@ -776,6 +869,184 @@ $form.Close()
     assert.ok(!foreignCard.some((t) => t.endsWith('\u2026')), 'and not cut');
     Object.assign(answers, clarity);
     console.log('widget selftest: clarity ok');
+  }
+
+  if (part === 5) {
+    // 17. The window never waits for the dashboard or for node: a refresh runs in the background. The window's
+    // own code again, never shown, its clocks ticked by hand, with a stand-in dashboard whose answers begin
+    // late or stop halfway, and an update-status.mjs that does not end.
+    const mode = {};
+    const asked = [];
+    let open = 0;
+    const slowWs = path.join(scratch, 'slow-ws');
+    const checkFile = path.join(slowWs, '.dodd', 'cache', 'updates', 'release-check.json');
+    fs.mkdirSync(path.dirname(checkFile), { recursive: true });
+    const slowCore = path.join(scratch, 'slow-core');
+    fs.mkdirSync(path.join(slowCore, 'ops', 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(slowCore, 'package.json'), '{"version":"1.0.0"}');
+    const nodePids = path.join(scratch, 'node-pids.txt');
+    fs.writeFileSync(path.join(slowCore, 'ops', 'scripts', 'update-status.mjs'), 'import fs from "node:fs";\nfs.appendFileSync(process.env.STUB_PIDS, process.pid + "\\n");\nsetTimeout(() => {}, 90_000);\n');
+    const quiet = { ...answers, '/api/workspace-config': { path: path.join(slowWs, 'dodd.config.yaml'), error: null } };
+    const slowServer = http.createServer((req, res) => {
+      if (req.url.startsWith('/set/')) {
+        for (const k of Object.keys(mode)) delete mode[k];
+        const name = req.url.slice(5);
+        if (name === 'slow' || name === 'closing') {
+          Object.assign(mode, { '/api/decisions': 'late', '/api/jobs/pause': 'half' });
+          // A new file, so node is asked again.
+          fs.writeFileSync(checkFile, JSON.stringify({ checkedAt: new Date().toISOString(), case: name, repos: [{ kind: 'core', name: 'dodd-core', current: '1.0.0', latest: '1.0.0', newer: [] }] }));
+        } else if (name === 'silent') mode['/api/jobs'] = 'late';
+        else if (name === 'cut') mode['/api/jobs'] = 'half';
+        else if (name === 'no-jobs') mode['/api/jobs'] = 'empty';
+        else if (name === 'broken') mode['/api/jobs'] = 'broken';
+        return res.end('ok');
+      }
+      asked.push(req.url);
+      const how = mode[req.url];
+      if (how === 'late' || how === 'half') {
+        open++;
+        req.socket.once('close', () => { open--; });
+        if (how === 'late') return undefined;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.write('{"paused":');
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(how === 'empty' ? [] : how === 'broken' ? [job('odd', 'Odd', st({ lastRun: { status: 'running', startedAt: 'no date' } }))] : quiet[req.url]));
+    });
+    await new Promise((r) => slowServer.listen(0, '127.0.0.1', r));
+    const driver = String.raw`
+$hand = [System.Reflection.BindingFlags]'NonPublic,Instance'
+$script:longest = 0
+function Timed([scriptblock]$What) {
+  $w = [System.Diagnostics.Stopwatch]::StartNew(); $null = & $What
+  if ($w.ElapsedMilliseconds -gt $script:longest) { $script:longest = $w.ElapsedMilliseconds }
+}
+function Tick($Clock) { Timed { [void]$Clock.GetType().GetMethod('OnTick', $hand).Invoke($Clock, @([EventArgs]::Empty)) } }
+function Run-For([int]$Ms) { $w = [System.Diagnostics.Stopwatch]::StartNew(); while ($w.ElapsedMilliseconds -lt $Ms) { Start-Sleep -Milliseconds 15; Tick $uiTimer } }
+function Run-Round { $w = [System.Diagnostics.Stopwatch]::StartNew(); while ($script:round -and $w.Elapsed.TotalSeconds -lt 40) { Start-Sleep -Milliseconds 15; Tick $uiTimer }; return $w.ElapsedMilliseconds }
+function Set-Mode([string]$Name) { $null = Invoke-WebRequest -Uri "$ApiUrl/set/$Name" -UseBasicParsing }
+function Show-Case([string]$Label, [int]$Ms = 0) {
+  "case $Label state=$($script:model.State) needs=$(@($script:model.Needs).Count) partial=$(@($script:model.Partial) -join '+') running=$([bool]$script:round) ms=$Ms longest=$($script:longest) open=$($script:expanded -and $script:animT -ge 1)"
+  $script:longest = 0
+}
+Timed { [void]$form.GetType().GetMethod('OnShown', $hand).Invoke($form, @([EventArgs]::Empty)) }
+$timer.Stop(); $uiTimer.Stop()
+Show-Case shown
+$ms = Run-Round
+Show-Case first $ms
+Set-Mode slow
+Tick $timer
+Run-For 1500
+$script:testInside = $true
+Run-For 400
+Tick $timer
+Tick $timer
+Show-Case waiting
+"interval $($uiTimer.Interval)"
+$script:testInside = $false
+$ms = Run-Round
+Show-Case late $ms
+Run-For 1500
+"interval $($uiTimer.Interval)"
+[void]$form.GetType().GetMethod('OnMouseEnter', $hand).Invoke($form, @([EventArgs]::Empty))
+"interval $($uiTimer.Interval)"
+Set-Mode ok
+Tick $timer
+Update-View -ForceSlow
+Update-View -ForceSlow
+$null = Run-Round
+Show-Case again
+Set-Mode silent
+Tick $timer
+$ms = Run-Round
+Show-Case silent $ms
+Set-Mode cut
+Tick $timer
+$ms = Run-Round
+Show-Case cut $ms
+Set-Mode no-jobs
+foreach ($n in 1..20) { Tick $timer; $null = Run-Round }
+Show-Case no-jobs
+Set-Mode broken
+Update-View -ForceSlow
+$null = Run-Round
+Show-Case broken
+"lists asked again $(((Get-Date) - $script:slowAt).TotalSeconds -ge $SlowEverySeconds)"
+Set-Mode ok
+Invoke-Hit ([pscustomobject]@{ Action = 'retry' })
+"flash [$($script:flash.Id)]"
+$null = Run-Round
+Show-Case recovered
+"flash [$($script:flash.Id)]"
+Start-Sleep -Milliseconds 400
+$script:testInside = $true
+Tick $uiTimer
+"first step short $($script:animT -gt 0 -and $script:animT -lt 0.5)"
+$script:testInside = $false
+Run-For 1600
+$script:drag = @{ Start = [System.Windows.Forms.Cursor]::Position; Origin = $form.Location; Moved = $false }
+Tick $uiTimer
+"interval $($uiTimer.Interval)"
+$script:drag = $null
+Set-Mode closing
+Tick $timer
+Run-For 1500
+Show-Case closing
+[Console]::Out.Flush()
+$form.Close()
+`;
+    const windowAnchors = ['$inside = $form.Bounds.Contains([System.Windows.Forms.Cursor]::Position)', '[void]$form.ShowDialog()'];
+    const source = fs.readFileSync(SCRIPT, 'utf8');
+    for (const a of windowAnchors) assert.ok(source.includes(a), 'the window code still has: ' + a);
+    const slowDir = path.join(scratch, 'slow');
+    fs.mkdirSync(slowDir);
+    fs.writeFileSync(path.join(slowDir, 'dodd-health.ps1'), source.replace(windowAnchors[0], () => '$inside = [bool]$script:testInside').replace(windowAnchors[1], () => driver));
+    const slowUrl = urlOf(slowServer);
+    let text = '';
+    let closing = 0;
+    const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', path.join(slowDir, 'dodd-health.ps1'), '-Workspace', slowWs, '-ApiUrl', slowUrl, '-CoreRoot', slowCore, '-Node', process.execPath], { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, STUB_PIDS: nodePids } });
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => { text += d; if (!closing && text.includes('case closing')) closing = Date.now(); });
+    const guard = setTimeout(() => child.kill(), 180_000);
+    try {
+      await new Promise((r) => child.once('close', r));
+      const closed = Date.now() - closing;
+      const cases = Object.fromEntries([...text.matchAll(/^case (\S+) state=(\S+) needs=(\d+) partial=(.*?) running=(\S+) ms=(\d+) longest=(\d+) open=(\S+)/gm)]
+        .map((m) => [m[1], { state: m[2], needs: Number(m[3]), partial: m[4], running: m[5] === 'True', ms: Number(m[6]), longest: Number(m[7]), open: m[8] === 'True' }]));
+      assert.ok(cases.closing, 'the window code ran to its end: ' + text);
+      // Each limit is five seconds and more, so a step that waited would be far above this.
+      for (const [name, c] of Object.entries(cases)) assert.ok(c.longest < 1500, `no step of the window waits (${name}: ${c.longest} ms)`);
+      assert.equal(cases.shown.state, 'checking', 'the window is there before the first answer');
+      assert.deepEqual([cases.first.state, cases.first.needs, cases.first.partial], ['up', 6, ''], 'then the numbers appear');
+      assert.deepEqual([cases.waiting.state, cases.waiting.needs, cases.waiting.partial, cases.waiting.running], ['up', 6, '', true], 'the old picture stays while an answer is missing');
+      assert.equal(cases.waiting.open, true, 'and the card opens as usual');
+      assert.deepEqual([cases.late.state, cases.late.needs, cases.late.partial], ['up', 4, 'scheduler+installed versions+decisions'], 'late answers are named');
+      for (const name of ['late', 'silent', 'cut']) assert.ok(cases[name].ms < 7000, `${name}: the refresh ends after the limit of its answers (${cases[name].ms} ms)`);
+      assert.deepEqual([cases.again.state, cases.again.partial], ['up', 'installed versions'], 'the next refresh has the answers again; node is asked again later');
+      assert.equal(cases.silent.state, 'down');
+      assert.equal(cases.cut.state, 'down');
+      assert.equal(cases['no-jobs'].state, 'up', 'a dashboard with no jobs is up');
+      // An answer that the widget can't work with ends its refresh, not the next one.
+      assert.deepEqual([cases.broken.running, cases.recovered.state, cases.recovered.needs], [false, 'up', 6], 'after an error the next refresh works');
+      assert.match(text, /^lists asked again True/m, 'and asks for the lists again');
+      assert.deepEqual([...text.matchAll(/^flash \[(.*)\]/gm)].map((m) => m[1]), ['retry', ''], '"Checking" until the answer is there');
+      assert.match(text, /^first step short True/m, 'after a rest the card opens smoothly');
+      // One each: first, slow (two more ticks start nothing), again and the one that was asked for twice, silent, cut, 20, broken, recovered, closing.
+      assert.equal(asked.filter((u) => u === '/api/jobs').length, 29, 'one refresh at a time');
+      // The clock rests while the bar is closed; the open card, the arriving pointer and a drag make it fast.
+      assert.deepEqual([...text.matchAll(/^interval (\d+)/gm)].map((m) => Number(m[1])), [16, 100, 16, 16]);
+      assert.ok(closed < 4000, `closing during a refresh does not wait for it (${closed} ms)`);
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(open, 0, 'no request stays open');
+      const pids = fs.readFileSync(nodePids, 'utf8').trim().split('\n').map(Number);
+      assert.equal(pids.length, 2, 'node was asked once for each new file');
+      for (const pid of pids) assert.throws(() => process.kill(pid, 0), 'the node that did not answer was ended');
+      console.log(`widget selftest: refresh in the background ok (longest step ${Math.max(...Object.values(cases).map((c) => c.longest))} ms)`);
+    } finally {
+      clearTimeout(guard);
+      slowServer.closeAllConnections();
+      slowServer.close();
+    }
   }
 } finally {
   server.close();

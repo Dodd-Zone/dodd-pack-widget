@@ -139,22 +139,41 @@ function Resolve-OpenUrl {
   return [pscustomobject]@{ Url = $ApiUrl; Source = 'fallback: no DASHBOARD_PUBLIC_URL, DODD_URL or open.bat default' }
 }
 
-# GET a dashboard path. The body is decoded as UTF-8 by hand: PowerShell 5.1 reads it
-# as Latin-1 otherwise. $null when the dashboard does not answer.
-function Get-Json {
-  param([string]$Path, [int]$TimeoutSec = 5)
-  return (Get-JsonAt $ApiUrl $Path $TimeoutSec)
+# One GET that nobody waits for: Start-Ask sends it, Step-Ask looks whether the answer is in ($true once it is
+# read, failed or too late). The limit covers the whole answer, not only its beginning. Ok is $false without a
+# usable answer; an empty list is one. The body is decoded as UTF-8 by hand, whatever the answer says it is.
+function Start-Ask {
+  param([string]$Url, [int]$TimeoutSec = 5)
+  $ask = [pscustomobject]@{ Task = $null; Limit = $TimeoutSec + 2; Watch = [System.Diagnostics.Stopwatch]::StartNew(); Done = $false; Ok = $false; Value = $null }
+  try { $ask.Task = (Get-Http $TimeoutSec).GetAsync($Url) } catch { $ask.Done = $true }
+  return $ask
 }
 
+function Step-Ask {
+  param($Ask)
+  if ($Ask.Done) { return $true }
+  # The client ends a request at its limit. One that it could not end is given up two seconds later.
+  if (-not $Ask.Task.IsCompleted -and $Ask.Watch.Elapsed.TotalSeconds -lt $Ask.Limit) { return $false }
+  if ($Ask.Task.Status -eq 'RanToCompletion') {
+    $resp = $Ask.Task.Result
+    try {
+      if ($resp.IsSuccessStatusCode) {
+        $Ask.Value = ConvertFrom-Json -InputObject ([System.Text.Encoding]::UTF8.GetString($resp.Content.ReadAsByteArrayAsync().Result))
+        $Ask.Ok = $null -ne $Ask.Value
+      }
+    } catch { } finally { $resp.Dispose() }
+  }
+  $Ask.Task = $null
+  $Ask.Done = $true
+  return $true
+}
+
+# The same, waited for. Only for a start or a run without the window.
 function Get-JsonAt {
   param([string]$Base, [string]$Path, [int]$TimeoutSec = 5)
-  try {
-    $r = Invoke-WebRequest -Uri "$Base$Path" -UseBasicParsing -TimeoutSec $TimeoutSec
-    $text = [System.Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
-    return ($text | ConvertFrom-Json)
-  } catch {
-    return $null
-  }
+  $ask = Start-Ask "$Base$Path" $TimeoutSec
+  while (-not (Step-Ask $ask)) { Start-Sleep -Milliseconds 20 }
+  return $ask.Value
 }
 
 function Get-Muted {
@@ -238,8 +257,10 @@ function Compare-Version {
 # installed version of the core and of each pack. It is asked again only when one of the
 # files it depends on changes (or, after an answer it could not get, every
 # -SlowEverySeconds). Anything that goes wrong (no node, a timeout, bad output) gives $null.
+# Nobody waits for it: Start-InstallStatus starts node, Step-InstallStatus looks whether it is
+# done and ends it after five seconds.
 $script:installStatus = $null
-function Get-InstallStatus {
+function Start-InstallStatus {
   $files = @(
     (Join-Path $Workspace '.dodd\updates\status.json'),
     (Join-Path $Workspace '.dodd\updates\cli-status.json'),
@@ -248,9 +269,9 @@ function Get-InstallStatus {
   )
   $key = ($files | ForEach-Object { if (Test-Path -LiteralPath $_) { (Get-Item -LiteralPath $_).LastWriteTimeUtc.Ticks } else { 0 } }) -join '|'
   $c = $script:installStatus
-  if ($c -and $c.Key -eq $key -and ($c.Known -or ((Get-Date) - $c.At).TotalSeconds -lt $SlowEverySeconds)) { return $c.Value }
-  $value = $null
-  $known = $false
+  if ($c -and $c.Key -eq $key -and ($c.Known -or ((Get-Date) - $c.At).TotalSeconds -lt $SlowEverySeconds)) { return $c }
+  $job = [pscustomobject]@{ Key = $key; Value = $null; Known = $false; Late = $false; At = (Get-Date); Done = $false; Process = $null; Out = $null; Err = $null; Watch = [System.Diagnostics.Stopwatch]::StartNew() }
+  $script:installStatus = $job
   try {
     if ($CoreRoot) {
       $exe = if ($Node) { $Node } else { (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
@@ -262,21 +283,45 @@ function Get-InstallStatus {
       $psi.CreateNoWindow = $true
       $psi.RedirectStandardOutput = $true
       $psi.RedirectStandardError = $true
-      $p = [System.Diagnostics.Process]::Start($psi)
-      $out = $p.StandardOutput.ReadToEndAsync()
-      $null = $p.StandardError.ReadToEndAsync()
-      if ($p.WaitForExit(5000)) {
-        if ($p.ExitCode -eq 0) {
-          $value = $out.Result | ConvertFrom-Json
-          $known = $true
-        }
-      } else {
-        try { $p.Kill() } catch { }
-      }
+      $job.Process = [System.Diagnostics.Process]::Start($psi)
+      $job.Out = $job.Process.StandardOutput.ReadToEndAsync()
+      $job.Err = $job.Process.StandardError.ReadToEndAsync()
     }
   } catch { }
-  $script:installStatus = [pscustomobject]@{ Key = $key; Value = $value; Known = $known; At = (Get-Date) }
-  return $value
+  if (-not $job.Out -or -not $job.Err) { Close-InstallStatus $job }
+  return $job
+}
+
+# $true once node has answered, failed or taken too long.
+function Step-InstallStatus {
+  param($Job)
+  if (-not $Job -or $Job.Done) { return $true }
+  $ended = $Job.Process.HasExited -and $Job.Out.IsCompleted -and $Job.Err.IsCompleted
+  if (-not $ended -and $Job.Watch.Elapsed.TotalSeconds -lt 5) { return $false }
+  if ($ended) {
+    try {
+      if ($Job.Process.ExitCode -eq 0) {
+        $Job.Value = ConvertFrom-Json -InputObject $Job.Out.Result
+        $Job.Known = $true
+      }
+    } catch { }
+  } else { $Job.Late = $true }
+  Close-InstallStatus $Job
+  return $true
+}
+
+function Close-InstallStatus {
+  param($Job)
+  if ($Job.Process) {
+    try { if (-not $Job.Process.HasExited) { $Job.Process.Kill() } } catch { }
+    # A reader that still waits is left to the runtime: closing it here could wait for it.
+    if ($Job.Out -and $Job.Out.IsCompleted) { $Job.Process.StandardOutput.Dispose() }
+    if ($Job.Err -and $Job.Err.IsCompleted) { $Job.Process.StandardError.Dispose() }
+    $Job.Process.Dispose()
+  }
+  $Job.Process = $null; $Job.Out = $null; $Job.Err = $null
+  $Job.At = Get-Date
+  $Job.Done = $true
 }
 
 # A repo's name as the owner reads it: the core, or a pack without its dodd-pack- prefix.
@@ -319,35 +364,39 @@ function Get-ReleasesWaiting {
   return $out
 }
 
-# Files the dashboard's updater and release check leave under the workspace's .dodd.
-function Get-UpdateInfo {
-  $info = [pscustomobject]@{ Updating = $false; LastBad = ''; LastBadShort = ''; Releases = @(); ReleaseAgeDays = 0 }
+# Files the dashboard's updater and release check leave under the workspace's .dodd. Start-UpdateInfo
+# reads them and starts the question to node (Status) if they need it, Complete-UpdateInfo draws the
+# conclusions once that is done.
+function Start-UpdateInfo {
+  $info = [pscustomobject]@{ Updating = $false; LastBad = ''; LastBadShort = ''; Releases = @(); ReleaseAgeDays = 0; Failure = $null; Check = $null; Status = $null }
   if (-not $Workspace) { return $info }
   $dir = Join-Path $Workspace '.dodd\updates'
   try {
     $log = Get-ChildItem $dir -Filter '*.log' -ErrorAction Stop | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($log -and ((Get-Date) - $log.LastWriteTime).TotalMinutes -lt 5) { $info.Updating = $true }
   } catch { }
-  $failure = $null
   try {
     $st = Get-Content (Join-Path $dir 'status.json') -Raw -ErrorAction Stop | ConvertFrom-Json
-    if (($st.state -eq 'failed' -or $st.state -eq 'rolled-back') -and ([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse([string]$st.at)).TotalHours -lt 24) { $failure = [string]$st.state }
+    if (($st.state -eq 'failed' -or $st.state -eq 'rolled-back') -and ([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse([string]$st.at)).TotalHours -lt 24) { $info.Failure = [string]$st.state }
   } catch { }
-  $rc = $null
-  try { $rc = Get-Content (Join-Path $Workspace '.dodd\cache\updates\release-check.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
-  $status = $null
-  if ($failure -or ($rc -and @($rc.repos | Where-Object { $_.latest }).Count -gt 0)) { $status = Get-InstallStatus }
-  if ($failure -and -not ($status -and $status.update -and $status.update.superseded -eq $true)) {
-    $info.LastBad = "Last update $failure"
-    $info.LastBadShort = if ($failure -eq 'failed') { 'update failed' } else { 'update rolled back' }
+  try { $info.Check = Get-Content (Join-Path $Workspace '.dodd\cache\updates\release-check.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+  if ($info.Failure -or ($info.Check -and @($info.Check.repos | Where-Object { $_.latest }).Count -gt 0)) { $info.Status = Start-InstallStatus }
+  return $info
+}
+
+function Complete-UpdateInfo {
+  param($Info)
+  $status = if ($Info.Status) { $Info.Status.Value } else { $null }
+  if ($Info.Failure -and -not ($status -and $status.update -and $status.update.superseded -eq $true)) {
+    $Info.LastBad = "Last update $($Info.Failure)"
+    $Info.LastBadShort = if ($Info.Failure -eq 'failed') { 'update failed' } else { 'update rolled back' }
   }
-  if ($rc) {
+  if ($Info.Check) {
     try {
-      $info.Releases = @(Get-ReleasesWaiting $rc $status)
-      $info.ReleaseAgeDays = [int][Math]::Floor(([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse([string]$rc.checkedAt)).TotalDays)
+      $Info.Releases = @(Get-ReleasesWaiting $Info.Check $status)
+      $Info.ReleaseAgeDays = [int][Math]::Floor(([DateTimeOffset]::UtcNow - [DateTimeOffset]::Parse([string]$Info.Check.checkedAt)).TotalDays)
     } catch { }
   }
-  return $info
 }
 
 function Get-NormalPath([string]$Path) {
@@ -402,52 +451,89 @@ function Test-DashboardWorkspace {
 $script:slow = $null
 $script:slowAt = [DateTime]::MinValue
 
-function Get-Snapshot {
+# One refresh, a round: Start-Round asks, Step-Round looks what has come in and never waits, so the window
+# can call it from its clock. First the jobs and whose dashboard it is; the rest only from this workspace's
+# own dashboard, all at once. Result is there when every answer is in or too late.
+function Start-Round {
   param([switch]$ForceSlow)
+  return [pscustomobject]@{
+    Force = [bool]$ForceSlow; State = ''; Lists = $false; Result = $null; Update = (Start-UpdateInfo)
+    Asks = @{ jobs = (Start-Ask "$ApiUrl/api/jobs"); config = (Start-Ask "$ApiUrl/api/workspace-config") }
+  }
+}
+
+function Step-Round {
+  param($Round)
+  if ($Round.Result) { return $true }
+  $asks = $Round.Asks
+  $busy = [System.Diagnostics.Stopwatch]::StartNew()
+  $waiting = -not (Step-InstallStatus $Round.Update.Status)
+  foreach ($ask in @($asks.Values)) {
+    if (-not (Step-Ask $ask)) { $waiting = $true }
+    # Reading long answers takes time too: the rest at the next step.
+    if ($busy.ElapsedMilliseconds -ge 50) { return $false }
+  }
+  if (-not $Round.State) {
+    if (-not $asks.jobs.Done -or -not $asks.config.Done) { return $false }
+    $Round.State = if (-not $asks.jobs.Ok) { 'down' } else {
+      switch (Test-DashboardWorkspace $asks.config.Value) { 'other' { 'foreign' } 'unconfirmed' { 'unconfirmed' } default { 'up' } }
+    }
+    if ($Round.State -eq 'up') {
+      $asks.pause = Start-Ask "$ApiUrl/api/jobs/pause"
+      $asks.decisions = Start-Ask "$ApiUrl/api/decisions"
+      if ($Round.Force -or -not $script:slow -or (((Get-Date) - $script:slowAt).TotalSeconds -ge $SlowEverySeconds)) {
+        $Round.Lists = $true
+        $script:slowAt = Get-Date
+        $asks.tasks = Start-Ask "$ApiUrl/api/tasks?open=1" 15
+        $asks.inbox = Start-Ask "$ApiUrl/api/inbox" 15
+        $asks.lessons = Start-Ask "$ApiUrl/api/lessons" 15
+      }
+      return $false
+    }
+  }
+  if ($waiting) { return $false }
+  $Round.Result = Complete-Round $Round
+  return $true
+}
+
+function Complete-Round {
+  param($Round)
+  $asks = $Round.Asks
   $snap = [ordered]@{
-    Dashboard = 'down'; Jobs = $null; Banners = @(); Decisions = $null
+    Dashboard = $Round.State; Jobs = $null; Banners = @(); Decisions = $null
     Tasks = $null; Triage = $null; Releases = @(); ReleaseAgeDays = 0; Partial = @(); At = (Get-Date)
   }
-  $update = Get-UpdateInfo
-  $rows = Get-Json '/api/jobs'
-  if ($null -eq $rows) {
-    if ($update.Updating) { $snap.Dashboard = 'updating' }
-    if ($update.LastBad) { $snap.Banners += [pscustomobject]@{ Kind = 'update'; Text = $update.LastBad; Short = $update.LastBadShort; Tone = 'bad' } }
-    return [pscustomobject]$snap
-  }
-  $cfg = Get-Json '/api/workspace-config'
-  $identity = Test-DashboardWorkspace $cfg
-  if ($identity -eq 'other' -or $identity -eq 'unconfirmed') {
-    $snap.Dashboard = if ($identity -eq 'other') { 'foreign' } else { 'unconfirmed' }
-    return [pscustomobject]$snap
-  }
-  $snap.Dashboard = 'up'
-  $snap.Jobs = Get-JobHealth -Rows @($rows) -Muted (Get-Muted)
-
+  $update = $Round.Update
+  Complete-UpdateInfo $update
+  if ($Round.State -eq 'foreign' -or $Round.State -eq 'unconfirmed') { return [pscustomobject]$snap }
   if ($update.LastBad) { $snap.Banners += [pscustomobject]@{ Kind = 'update'; Text = $update.LastBad; Short = $update.LastBadShort; Tone = 'bad' } }
-  $pause = Get-Json '/api/jobs/pause'
+  if ($Round.State -eq 'down') {
+    if ($update.Updating) { $snap.Dashboard = 'updating' }
+    return [pscustomobject]$snap
+  }
+  $snap.Jobs = Get-JobHealth -Rows @($asks.jobs.Value) -Muted (Get-Muted)
+
+  $pause = $asks.pause.Value
   if ($pause) {
     if ($pause.paused) { $snap.Banners += [pscustomobject]@{ Kind = 'paused'; Text = 'Scheduler paused'; Short = 'paused'; Tone = 'warn' } }
     elseif ($pause.schedulerRunning -eq $false) { $snap.Banners += [pscustomobject]@{ Kind = 'scheduler'; Text = 'Scheduler not running'; Short = 'scheduler off'; Tone = 'bad' } }
-  }
+  } else { $snap.Partial += 'scheduler' }
+  $cfg = $asks.config.Value
   if ($cfg -and $cfg.error) { $snap.Banners += [pscustomobject]@{ Kind = 'config'; Text = 'Config error: Claude jobs off'; Short = 'config error'; Tone = 'bad' } }
   $snap.Releases = @($update.Releases)
   $snap.ReleaseAgeDays = $update.ReleaseAgeDays
+  if ($update.Status -and $update.Status.Late) { $snap.Partial += 'installed versions' }
 
-  $dec = Get-Json '/api/decisions'
+  $dec = $asks.decisions.Value
   if ($dec) { $snap.Decisions = @(@($dec.decisions) | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ Id = [string]$_.id; Question = [string]$_.question } }) }
   else { $snap.Partial += 'decisions' }
 
-  if ($ForceSlow -or -not $script:slow -or (((Get-Date) - $script:slowAt).TotalSeconds -ge $SlowEverySeconds)) {
-    $slow = [ordered]@{ Tasks = $null; Inbox = $null; Lessons = $null }
-    $t = Get-Json '/api/tasks?open=1' 15
-    if ($t) { $slow.Tasks = Get-TaskCounts $t }
-    $i = Get-Json '/api/inbox' 15
-    if ($i) { $slow.Inbox = @($i.notes).Count }
-    $l = Get-Json '/api/lessons' 15
-    if ($l) { $slow.Lessons = @($l.pending).Count }
-    $script:slow = [pscustomobject]$slow
-    $script:slowAt = Get-Date
+  if ($Round.Lists) {
+    $script:slow = [pscustomobject]@{
+      Tasks = $(if ($asks.tasks.Ok) { Get-TaskCounts $asks.tasks.Value })
+      Inbox = $(if ($asks.inbox.Ok) { @($asks.inbox.Value.notes).Count })
+      Lessons = $(if ($asks.lessons.Ok) { @($asks.lessons.Value.pending).Count })
+    }
   }
   $snap.Tasks = $script:slow.Tasks
   if ($null -eq $script:slow.Tasks) { $snap.Partial += 'tasks' }
@@ -455,6 +541,14 @@ function Get-Snapshot {
   if ($null -eq $script:slow.Lessons) { $snap.Partial += 'lessons' }
   $snap.Triage = [pscustomobject]@{ Inbox = $script:slow.Inbox; Lessons = $script:slow.Lessons; Unread = $snap.Jobs.Unread }
   return [pscustomobject]$snap
+}
+
+# A whole round, waited for: -Probe and -Render, which have no window to keep alive.
+function Get-Snapshot {
+  param([switch]$ForceSlow)
+  $round = Start-Round -ForceSlow:$ForceSlow
+  while (-not (Step-Round $round)) { Start-Sleep -Milliseconds 20 }
+  return $round.Result
 }
 
 function New-Tag { param([string]$Word, [string]$Tone, [string]$Glyph) [pscustomobject]@{ Word = $Word; Tone = $Tone; Glyph = $Glyph } }
@@ -636,13 +730,18 @@ function Build-Model {
 # window polls it from its UI timer and never freezes; Send-Capture (the -Capture switch) waits.
 Add-Type -AssemblyName System.Net.Http
 [System.Net.ServicePointManager]::Expect100Continue = $false
-$script:http = $null
+# The questions of a round go out together, and a late one holds up no other.
+[System.Net.ServicePointManager]::DefaultConnectionLimit = 16
+# One client for each time limit, kept for as long as the widget runs.
+$script:http = @{}
 function Get-Http {
-  if (-not $script:http) {
-    $script:http = New-Object System.Net.Http.HttpClient
-    $script:http.Timeout = [TimeSpan]::FromSeconds(10)
+  param([int]$TimeoutSec = 10)
+  if (-not $script:http[$TimeoutSec]) {
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+    $script:http[$TimeoutSec] = $client
   }
-  return $script:http
+  return $script:http[$TimeoutSec]
 }
 
 function New-CaptureResult { param([bool]$Ok, [string]$Id = '', [string]$Err = '') [pscustomobject]@{ Ok = $Ok; Id = $Id; Error = $Err } }
@@ -1256,7 +1355,7 @@ function New-Layout {
     $bw = if ($acts.Count -gt 1) { $half } else { $inner }
     $bx = $pad
     foreach ($a in $acts) {
-      $label = switch ($a) { 'copy-start' { if ($Flash -eq 'copy-start') { 'Copied' } else { 'Copy start command' } } 'retry' { 'Check again' } default { $a } }
+      $label = switch ($a) { 'copy-start' { if ($Flash -eq 'copy-start') { 'Copied' } else { 'Copy start command' } } 'retry' { if ($Flash -eq 'retry') { 'Checking' + $ellipsis } else { 'Check again' } } default { $a } }
       Add-Button $ops $hits $bx $y $bw $label 'secondary' $a
       $bx += $bw + 8
     }
@@ -1585,12 +1684,43 @@ function Apply-Layout {
   Apply-Frame
 }
 
+# A refresh in the background. Update-View starts it, the fast clock moves it on (Step-View), and what
+# is on screen stays until it is complete. One at a time: asked for by hand while one is running, one more
+# follows it.
+$script:round = $null
+$script:askAgain = $false
 function Update-View {
   param([switch]$ForceSlow)
-  $s = Get-Snapshot -ForceSlow:$ForceSlow
-  $script:last = $s
-  $script:model = Build-Model $s
-  # A tick that finds the dashboard not up hides the field (the card has no capture then) but
+  if ($script:round) { if ($ForceSlow) { $script:askAgain = $true }; return }
+  $script:round = Start-Round -ForceSlow:$ForceSlow
+}
+
+function Step-View {
+  $round = $script:round
+  try {
+    if (-not (Step-Round $round)) { return }
+  } catch {
+    Stop-Round
+    throw
+  }
+  $script:round = $null
+  if ($script:flash -and $script:flash.Id -eq 'retry') { $script:flash = $null }
+  Show-Snapshot $round.Result
+  if ($script:askAgain) { $script:askAgain = $false; Update-View -ForceSlow }
+}
+
+function Stop-Round {
+  if ($script:round -and $script:round.Update.Status) { Close-InstallStatus $script:round.Update.Status }
+  # Its lists are lost with it: the next refresh asks for them again.
+  if ($script:round -and $script:round.Lists) { $script:slowAt = [DateTime]::MinValue }
+  $script:round = $null
+}
+
+function Show-Snapshot {
+  param($S)
+  $script:last = $S
+  $script:model = Build-Model $S
+  # A refresh that finds the dashboard not up hides the field (the card has no capture then) but
   # keeps capture open and the typed text in the box, so one slow answer loses nothing.
   Apply-Layout
 }
@@ -1674,7 +1804,11 @@ function Invoke-Hit {
       $script:flash = @{ Id = 'copy-start'; Until = (Get-Date).AddSeconds(2) }
       Apply-Layout
     }
-    'retry' { Update-View -ForceSlow }
+    'retry' {
+      Update-View -ForceSlow
+      $script:flash = @{ Id = 'retry'; Until = (Get-Date).AddSeconds(30) }
+      Apply-Layout
+    }
   }
 }
 
@@ -1829,6 +1963,11 @@ $form.ContextMenuStrip = $menu
 # Data every -EverySeconds. A faster tick opens the card while the pointer is on the
 # window, and closes it one second after the pointer leaves. A capture holds it open only
 # while the text box has keyboard focus and typed text, or a send is in flight (Get-CaptureHold).
+# The closed bar at rest needs the fast tick only ten times a second: almost all of the widget's
+# processor time went into it. The pointer's arrival makes it fast at once, so the card opens as before.
+$tickMs = 16
+$restMs = 100
+$script:resting = $false
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = [Math]::Max(5, $EverySeconds) * 1000
 $timer.Add_Tick({
@@ -1841,13 +1980,16 @@ $timer.Add_Tick({
 })
 
 $uiTimer = New-Object System.Windows.Forms.Timer
-$uiTimer.Interval = 16
+$uiTimer.Interval = $tickMs
 $uiTimer.Add_Tick({
   try {
-    $now = Get-Date
-    $dt = ($now - $script:lastTick).TotalMilliseconds
+    # Not Get-Date, and no call of a function for nothing: at rest they were half of the step.
+    $now = [DateTime]::Now
+    # After a rest the movement starts with one short step, not with the length of the pause.
+    $dt = if ($script:resting) { $tickMs } else { ($now - $script:lastTick).TotalMilliseconds }
     $script:lastTick = $now
 
+    if ($script:round) { Step-View }
     if ($script:captureJob) { Step-Capture }
     if ($script:quickCapture -and $script:quickCapture.Mode -eq 'done' -and $now -gt $script:quickCapture.Until) {
       $script:quickCapture = $null
@@ -1881,6 +2023,9 @@ $uiTimer.Add_Tick({
       else { $script:animT = [Math]::Max($target, $script:animT - $step) }
       Apply-Frame
     }
+    $script:resting = (-not $script:expanded -and -not $script:drag -and $script:animT -le 0)
+    $interval = if ($script:resting) { $restMs } else { $tickMs }
+    if ($uiTimer.Interval -ne $interval) { $uiTimer.Interval = $interval }
     # The card has closed with capture still open: end it if the box is empty (focused or not),
     # keep the typed text if not (the window never took focus, or lost it before the send ended).
     if ($script:quickCapture -and -not $script:expanded -and $script:animT -le 0 -and (-not $tb.Focused -or -not $tb.Text.Trim())) { Release-Capture }
@@ -1888,6 +2033,8 @@ $uiTimer.Add_Tick({
     Write-WidgetLog "uiTimer tick error: $($_.Exception.Message)"
   }
 })
+
+$form.Add_MouseEnter({ $uiTimer.Interval = $tickMs })
 
 $onDisplayChange = [System.EventHandler]{
   try {
@@ -1930,5 +2077,8 @@ try {
   try { [Microsoft.Win32.SystemEvents]::remove_PowerModeChanged($onPowerChange) } catch { }
   $timer.Stop()
   $uiTimer.Stop()
+  # Closed during a refresh: node and the open requests end with the window.
+  Stop-Round
+  foreach ($client in $script:http.Values) { $client.Dispose() }
   $mutex.ReleaseMutex()
 }

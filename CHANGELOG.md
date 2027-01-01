@@ -4,6 +4,17 @@ Health Widget pack (`Dodd-Zone/dodd-pack-widget`).
 
 ## Unreleased
 
+## 0.5.0 (2027-01-04)
+
+- **Changed:** The README has new pictures of the widget and writes the name Dodd in plain letters.
+- **Changed:** `stop.ps1` stops only what you name: a workspace, or every widget with `-All`. New: `-List` shows what it would stop.
+- **Changed:** Works with Dodd core 0.67.
+- **Fixed:** The widget stays quick when the dashboard is slow, and at rest it looks for the pointer 10 times a second instead of 60.
+
+### Upgrade notes
+
+See `changelog/0.5.0.md` for the steps (Before, Automatic, After, Optional, Verify).
+
 ## 0.4.8 (2026-12-27)
 
 - **Fixed:** A question opens itself in Review, and the card says Overview, the start page's name since Dodd 0.66
